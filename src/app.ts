@@ -11,6 +11,7 @@ import { env } from "./config/env.js";
 
 import healthRoutes from "./routes/health.route.js";
 import { createStoreRoutes } from "./modules/stores/store.routes.js";
+import { createStoreManagerRoutes } from "./modules/store-managers/store-manager.routes.js";
 
 import {
   requireAuth,
@@ -63,6 +64,11 @@ export const createApp = (auth?: AuthInstance) => {
   // Store management routes (Admin only)
   if (auth) {
     app.use("/api/stores", createStoreRoutes(auth));
+  }
+
+  // Store manager routes (Admin and Store Manager)
+  if (auth) {
+    app.use("/api/store-managers", createStoreManagerRoutes(auth));
   }
 
   // Protected routes

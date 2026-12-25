@@ -3,7 +3,7 @@ import type { createAuth } from "../../config/auth.js";
 
 import {
   StoreRepository,
-  storeRepository,
+  storeRepository as defaultStoreRepository,
 } from "../stores/store.repository.js";
 
 import {
@@ -190,7 +190,7 @@ export class StoreManagerService {
     private readonly storeRepository: Pick<
       StoreRepository,
       "findById"
-    > = storeRepository
+    > = defaultStoreRepository
   ) {}
 
   async createManager(
