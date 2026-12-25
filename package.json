@@ -24,6 +24,7 @@
   },
   "homepage": "https://github.com/ahmedjubayertamim/B14-A10-GreenBasket-server#readme",
   "dependencies": {
+    "@better-auth/mongo-adapter": "^1.7.32",
     "better-auth": "^1.7.32",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",

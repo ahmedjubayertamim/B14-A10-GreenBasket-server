@@ -47,6 +47,13 @@ export interface ManagerQuery {
   limit?: number;
 }
 
+export interface ManagerRecordListResult {
+  managers: ManagerRecord[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
 export interface ManagerListResult {
   managers: Manager[];
   total: number;
