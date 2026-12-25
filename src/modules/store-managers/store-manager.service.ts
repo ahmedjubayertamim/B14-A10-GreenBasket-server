@@ -14,6 +14,8 @@ import {
 import type {
   CreateManagerDTO,
   ManagerQueryDTO,
+  ReassignManagerDTO,
+  UpdateManagerStatusDTO,
 } from "./store-manager.validation.js";
 
 import type {
@@ -144,6 +146,38 @@ const assertAdmin = (actor: ManagerActor): void => {
       403
     );
   }
+};
+
+const isStoreManagerOnly = (role?: string): boolean => {
+  const roles = (role ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+
+  return roles.length === 1 && roles[0] === MANAGER_ROLE;
+};
+
+const toLifecycleManagerRecord = (
+  user: CreatedManagerUser,
+  storeId: string | undefined,
+  failureMessage: string
+): ManagerRecord => {
+  if (!isStoreManagerOnly(user.role)) {
+    throw createServiceError(failureMessage, 500);
+  }
+
+  return {
+    _id: user.id,
+    name: user.name,
+    email: user.email,
+    role: MANAGER_ROLE,
+    storeId,
+    banned: Boolean(user.banned),
+    banReason: null,
+    banExpires: null,
+    createdAt: new Date(user.createdAt),
+    updatedAt: new Date(user.updatedAt),
+  };
 };
 
 export class StoreManagerService {
@@ -281,6 +315,194 @@ export class StoreManagerService {
     }
 
     return toManager(record);
+  }
+
+  async reassignManager(
+    actor: ManagerActor,
+    id: string,
+    data: ReassignManagerDTO,
+    headers: Headers
+  ): Promise<Manager> {
+    assertAdmin(actor);
+
+    const existing = await this.managerRepository.findById(id);
+
+    if (!existing) {
+      throw createServiceError("Manager not found", 404);
+    }
+
+    if (!isStoreManagerOnly(existing.role)) {
+      throw createServiceError(
+        "Only store manager accounts can be reassigned",
+        403
+      );
+    }
+
+    const store = await this.storeRepository.findById(data.storeId);
+
+    if (!store) {
+      throw createServiceError("Store not found", 404);
+    }
+
+    if (store.status !== "active") {
+      throw createServiceError(
+        "Cannot assign a manager to an inactive or suspended store",
+        400
+      );
+    }
+
+    // Only update storeId via Better Auth so hooks/validation apply and
+    // role or other sensitive account fields can never be modified here.
+    const updated = (await this.auth.api.adminUpdateUser({
+      body: {
+        userId: id,
+        data: { storeId: data.storeId },
+      },
+      headers,
+    })) as CreatedManagerUser | undefined;
+
+    if (!updated) {
+      throw createServiceError("Unable to reassign manager", 500);
+    }
+
+    if (updated.storeId !== data.storeId) {
+      throw createServiceError(
+        "Unable to assign manager to the selected store",
+        500
+      );
+    }
+
+    return toManager(
+      toLifecycleManagerRecord(
+        updated,
+        data.storeId,
+        "Unable to reassign manager"
+      )
+    );
+  }
+
+  async updateManagerStatus(
+    actor: ManagerActor,
+    id: string,
+    data: UpdateManagerStatusDTO,
+    headers: Headers
+  ): Promise<Manager> {
+    assertAdmin(actor);
+
+    const existing = await this.managerRepository.findById(id);
+
+    if (!existing) {
+      throw createServiceError("Manager not found", 404);
+    }
+
+    if (!isStoreManagerOnly(existing.role)) {
+      throw createServiceError(
+        "Only store manager accounts can be updated",
+        403
+      );
+    }
+
+    if (data.status === "inactive") {
+      const result = (await this.auth.api.banUser({
+        body: {
+          userId: id,
+          ...(data.banReason !== undefined && {
+            banReason: data.banReason,
+          }),
+        },
+        headers,
+      })) as { user?: CreatedManagerUser } | undefined;
+
+      const user = result?.user;
+
+      if (!user || user.banned !== true) {
+        throw createServiceError(
+          "Unable to deactivate manager account",
+          500
+        );
+      }
+
+      const storeId =
+        typeof user.storeId === "string"
+          ? user.storeId
+          : existing.storeId;
+
+      return toManager(
+        toLifecycleManagerRecord(
+          user,
+          storeId,
+          "Unable to deactivate manager account"
+        )
+      );
+    }
+
+    const result = (await this.auth.api.unbanUser({
+      body: { userId: id },
+      headers,
+    })) as { user?: CreatedManagerUser } | undefined;
+
+    const user = result?.user;
+
+    if (!user || user.banned === true) {
+      throw createServiceError(
+        "Unable to activate manager account",
+        500
+      );
+    }
+
+    const storeId =
+      typeof user.storeId === "string"
+        ? user.storeId
+        : existing.storeId;
+
+    return toManager(
+      toLifecycleManagerRecord(
+        user,
+        storeId,
+        "Unable to activate manager account"
+      )
+    );
+  }
+
+  async deleteManager(
+    actor: ManagerActor,
+    id: string,
+    headers: Headers
+  ): Promise<{ message: string }> {
+    assertAdmin(actor);
+
+    if (actor.id === id) {
+      throw createServiceError(
+        "You cannot delete your own account",
+        400
+      );
+    }
+
+    const existing = await this.managerRepository.findById(id);
+
+    if (!existing) {
+      throw createServiceError("Manager not found", 404);
+    }
+
+    if (!isStoreManagerOnly(existing.role)) {
+      throw createServiceError(
+        "Only store manager accounts can be deleted",
+        403
+      );
+    }
+
+    const result = await this.auth.api.removeUser({
+      body: { userId: id },
+      headers,
+    });
+
+    if (!result?.success) {
+      throw createServiceError("Unable to delete manager account", 500);
+    }
+
+    return {
+      message: "Store manager deleted successfully",
+    };
   }
 }
 

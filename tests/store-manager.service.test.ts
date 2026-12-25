@@ -10,6 +10,7 @@ import type { ManagerRecord } from "../src/modules/store-managers/store-manager.
 import {
   createManagerSchema,
   managerQuerySchema,
+  reassignManagerSchema,
 } from "../src/modules/store-managers/store-manager.validation.js";
 
 type AuthInstance = ReturnType<typeof createAuth>;
@@ -468,5 +469,608 @@ describe("StoreManagerService retrieval and filtering", () => {
       statusCode: 404,
       message: "Manager not found",
     });
+  });
+});
+
+describe("StoreManagerService.reassignManager", () => {
+  const TARGET_STORE_ID = "507f1f77bcf86cd799439022";
+  const targetStore = {
+    ...activeStore,
+    _id: TARGET_STORE_ID,
+    name: "Green Valley Store",
+    slug: "green-valley-store",
+  };
+
+  let adminUpdateUser: ReturnType<typeof vi.fn>;
+  let findManagerById: ReturnType<typeof vi.fn>;
+  let findStoreById: ReturnType<typeof vi.fn>;
+  let service: StoreManagerService;
+
+  beforeEach(() => {
+    adminUpdateUser = vi.fn().mockResolvedValue({
+      ...createdUser,
+      storeId: TARGET_STORE_ID,
+    });
+    findManagerById = vi.fn().mockResolvedValue(makeManagerRecord());
+    findStoreById = vi.fn().mockResolvedValue({ ...targetStore });
+
+    const auth = {
+      api: { adminUpdateUser },
+    } as unknown as AuthInstance;
+
+    service = new StoreManagerService(
+      auth,
+      {
+        findByEmail: vi.fn(),
+        findById: findManagerById,
+        findAll: vi.fn(),
+      } as unknown as Pick<
+        StoreManagerRepository,
+        "findByEmail" | "findById" | "findAll"
+      >,
+      { findById: findStoreById } as unknown as Pick<
+        StoreRepository,
+        "findById"
+      >
+    );
+  });
+
+  it("reassigns a manager to another active store via Better Auth adminUpdateUser", async () => {
+    const manager = await service.reassignManager(
+      adminActor,
+      MANAGER_ID,
+      { storeId: TARGET_STORE_ID },
+      headers
+    );
+
+    expect(findManagerById).toHaveBeenCalledWith(MANAGER_ID);
+    expect(findStoreById).toHaveBeenCalledWith(TARGET_STORE_ID);
+    expect(adminUpdateUser).toHaveBeenCalledTimes(1);
+    expect(adminUpdateUser).toHaveBeenCalledWith({
+      body: {
+        userId: MANAGER_ID,
+        data: { storeId: TARGET_STORE_ID },
+      },
+      headers,
+    });
+
+    expect(manager).toEqual({
+      ...safeManager,
+      storeId: TARGET_STORE_ID,
+    });
+    expect(manager).not.toHaveProperty("password");
+    expect(manager).not.toHaveProperty("passwordHash");
+    expect(manager).not.toHaveProperty("banReason");
+    expect(manager).not.toHaveProperty("banExpires");
+  });
+
+  it("forbids non-admin actors from reassigning managers", async () => {
+    for (const actor of [managerActor, customerActor]) {
+      await expect(
+        service.reassignManager(
+          actor,
+          MANAGER_ID,
+          { storeId: TARGET_STORE_ID },
+          headers
+        )
+      ).rejects.toMatchObject({ statusCode: 403 });
+    }
+
+    expect(findManagerById).not.toHaveBeenCalled();
+    expect(findStoreById).not.toHaveBeenCalled();
+    expect(adminUpdateUser).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when the target manager does not exist", async () => {
+    findManagerById.mockResolvedValueOnce(null);
+
+    await expect(
+      service.reassignManager(
+        adminActor,
+        MANAGER_ID,
+        { storeId: TARGET_STORE_ID },
+        headers
+      )
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      message: "Manager not found",
+    });
+
+    expect(findStoreById).not.toHaveBeenCalled();
+    expect(adminUpdateUser).not.toHaveBeenCalled();
+  });
+
+  it.each(["admin", "customer", "admin,store_manager"])(
+    "rejects reassignment when target role is %s",
+    async (role) => {
+      findManagerById.mockResolvedValueOnce(makeManagerRecord({ role }));
+
+      await expect(
+        service.reassignManager(
+          adminActor,
+          MANAGER_ID,
+          { storeId: TARGET_STORE_ID },
+          headers
+        )
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        message: "Only store manager accounts can be reassigned",
+      });
+
+      expect(findStoreById).not.toHaveBeenCalled();
+      expect(adminUpdateUser).not.toHaveBeenCalled();
+    }
+  );
+
+  it("returns 404 when the destination store does not exist", async () => {
+    findStoreById.mockResolvedValueOnce(null);
+
+    await expect(
+      service.reassignManager(
+        adminActor,
+        MANAGER_ID,
+        { storeId: TARGET_STORE_ID },
+        headers
+      )
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      message: "Store not found",
+    });
+
+    expect(adminUpdateUser).not.toHaveBeenCalled();
+  });
+
+  it.each(["inactive", "suspended"] as const)(
+    "rejects reassignment to a %s store with HTTP 400",
+    async (status) => {
+      findStoreById.mockResolvedValueOnce({
+        ...targetStore,
+        status,
+      });
+
+      await expect(
+        service.reassignManager(
+          adminActor,
+          MANAGER_ID,
+          { storeId: TARGET_STORE_ID },
+          headers
+        )
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        message:
+          "Cannot assign a manager to an inactive or suspended store",
+      });
+
+      expect(adminUpdateUser).not.toHaveBeenCalled();
+    }
+  );
+
+  it("fails with HTTP 500 if Better Auth does not persist the new storeId", async () => {
+    adminUpdateUser.mockResolvedValueOnce({
+      ...createdUser,
+      storeId: STORE_ID,
+    });
+
+    await expect(
+      service.reassignManager(
+        adminActor,
+        MANAGER_ID,
+        { storeId: TARGET_STORE_ID },
+        headers
+      )
+    ).rejects.toMatchObject({
+      statusCode: 500,
+      message: "Unable to assign manager to the selected store",
+    });
+  });
+
+  it("fails with HTTP 500 if Better Auth returns a modified role", async () => {
+    adminUpdateUser.mockResolvedValueOnce({
+      ...createdUser,
+      role: "admin",
+      storeId: TARGET_STORE_ID,
+    });
+
+    await expect(
+      service.reassignManager(
+        adminActor,
+        MANAGER_ID,
+        { storeId: TARGET_STORE_ID },
+        headers
+      )
+    ).rejects.toMatchObject({
+      statusCode: 500,
+      message: "Unable to reassign manager",
+    });
+  });
+
+  it("propagates Better Auth adminUpdateUser errors", async () => {
+    const authError = Object.assign(new Error("Unauthorized"), {
+      statusCode: 401,
+    });
+    adminUpdateUser.mockRejectedValueOnce(authError);
+
+    await expect(
+      service.reassignManager(
+        adminActor,
+        MANAGER_ID,
+        { storeId: TARGET_STORE_ID },
+        headers
+      )
+    ).rejects.toBe(authError);
+  });
+
+  it("rejects unauthorized role input in reassignManagerSchema", () => {
+    const parsed = reassignManagerSchema.safeParse({
+      storeId: TARGET_STORE_ID,
+      role: "admin",
+    });
+
+    expect(parsed.success).toBe(false);
+  });
+});
+
+describe("StoreManagerService.updateManagerStatus", () => {
+  let banUser: ReturnType<typeof vi.fn>;
+  let unbanUser: ReturnType<typeof vi.fn>;
+  let findManagerById: ReturnType<typeof vi.fn>;
+  let service: StoreManagerService;
+
+  beforeEach(() => {
+    banUser = vi.fn().mockResolvedValue({
+      user: {
+        ...createdUser,
+        banned: true,
+        banReason: "Policy violation",
+        banExpires: null,
+      },
+    });
+    unbanUser = vi.fn().mockResolvedValue({
+      user: {
+        ...createdUser,
+        banned: false,
+        banReason: null,
+        banExpires: null,
+      },
+    });
+    findManagerById = vi.fn().mockResolvedValue(makeManagerRecord());
+
+    const auth = {
+      api: { banUser, unbanUser },
+    } as unknown as AuthInstance;
+
+    service = new StoreManagerService(
+      auth,
+      {
+        findByEmail: vi.fn(),
+        findById: findManagerById,
+        findAll: vi.fn(),
+      } as unknown as Pick<
+        StoreManagerRepository,
+        "findByEmail" | "findById" | "findAll"
+      >,
+      { findById: vi.fn() } as unknown as Pick<
+        StoreRepository,
+        "findById"
+      >
+    );
+  });
+
+  it("deactivates a manager via Better Auth banUser with optional banReason", async () => {
+    const manager = await service.updateManagerStatus(
+      adminActor,
+      MANAGER_ID,
+      { status: "inactive", banReason: "Policy violation" },
+      headers
+    );
+
+    expect(findManagerById).toHaveBeenCalledWith(MANAGER_ID);
+    expect(banUser).toHaveBeenCalledTimes(1);
+    expect(banUser).toHaveBeenCalledWith({
+      body: {
+        userId: MANAGER_ID,
+        banReason: "Policy violation",
+      },
+      headers,
+    });
+    expect(unbanUser).not.toHaveBeenCalled();
+
+    expect(manager).toEqual({
+      ...safeManager,
+      status: "inactive",
+    });
+    expect(manager).not.toHaveProperty("banReason");
+    expect(manager).not.toHaveProperty("banExpires");
+    expect(manager).not.toHaveProperty("password");
+  });
+
+  it("omits banReason when deactivating without a reason", async () => {
+    await service.updateManagerStatus(
+      adminActor,
+      MANAGER_ID,
+      { status: "inactive" },
+      headers
+    );
+
+    expect(banUser).toHaveBeenCalledWith({
+      body: { userId: MANAGER_ID },
+      headers,
+    });
+  });
+
+  it("activates a manager via Better Auth unbanUser", async () => {
+    findManagerById.mockResolvedValueOnce(makeManagerRecord({ banned: true }));
+
+    const manager = await service.updateManagerStatus(
+      adminActor,
+      MANAGER_ID,
+      { status: "active", banReason: "Should not be forwarded" },
+      headers
+    );
+
+    expect(unbanUser).toHaveBeenCalledTimes(1);
+    expect(unbanUser).toHaveBeenCalledWith({
+      body: { userId: MANAGER_ID },
+      headers,
+    });
+    expect(banUser).not.toHaveBeenCalled();
+
+    expect(manager).toEqual({
+      ...safeManager,
+      status: "active",
+    });
+    expect(manager).not.toHaveProperty("banReason");
+    expect(manager).not.toHaveProperty("banExpires");
+  });
+
+  it("forbids non-admin actors from updating manager status", async () => {
+    for (const actor of [managerActor, customerActor]) {
+      await expect(
+        service.updateManagerStatus(
+          actor,
+          MANAGER_ID,
+          { status: "inactive" },
+          headers
+        )
+      ).rejects.toMatchObject({ statusCode: 403 });
+    }
+
+    expect(findManagerById).not.toHaveBeenCalled();
+    expect(banUser).not.toHaveBeenCalled();
+    expect(unbanUser).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when the target manager does not exist", async () => {
+    findManagerById.mockResolvedValueOnce(null);
+
+    await expect(
+      service.updateManagerStatus(
+        adminActor,
+        MANAGER_ID,
+        { status: "inactive" },
+        headers
+      )
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      message: "Manager not found",
+    });
+
+    expect(banUser).not.toHaveBeenCalled();
+    expect(unbanUser).not.toHaveBeenCalled();
+  });
+
+  it.each(["admin", "customer", "admin,store_manager"])(
+    "rejects status update when target role is %s",
+    async (role) => {
+      findManagerById.mockResolvedValueOnce(makeManagerRecord({ role }));
+
+      await expect(
+        service.updateManagerStatus(
+          adminActor,
+          MANAGER_ID,
+          { status: "inactive" },
+          headers
+        )
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        message: "Only store manager accounts can be updated",
+      });
+
+      expect(banUser).not.toHaveBeenCalled();
+      expect(unbanUser).not.toHaveBeenCalled();
+    }
+  );
+
+  it("preserves existing storeId if Better Auth omits it from the response", async () => {
+    banUser.mockResolvedValueOnce({
+      user: {
+        ...createdUser,
+        storeId: undefined,
+        banned: true,
+      },
+    });
+
+    const manager = await service.updateManagerStatus(
+      adminActor,
+      MANAGER_ID,
+      { status: "inactive" },
+      headers
+    );
+
+    expect(manager.storeId).toBe(STORE_ID);
+    expect(manager.status).toBe("inactive");
+  });
+
+  it("fails with HTTP 500 if Better Auth banUser/unbanUser returns inconsistent state", async () => {
+    banUser.mockResolvedValueOnce({
+      user: { ...createdUser, banned: false },
+    });
+
+    await expect(
+      service.updateManagerStatus(
+        adminActor,
+        MANAGER_ID,
+        { status: "inactive" },
+        headers
+      )
+    ).rejects.toMatchObject({
+      statusCode: 500,
+      message: "Unable to deactivate manager account",
+    });
+
+    unbanUser.mockResolvedValueOnce({
+      user: { ...createdUser, banned: true },
+    });
+
+    await expect(
+      service.updateManagerStatus(
+        adminActor,
+        MANAGER_ID,
+        { status: "active" },
+        headers
+      )
+    ).rejects.toMatchObject({
+      statusCode: 500,
+      message: "Unable to activate manager account",
+    });
+  });
+
+  it("propagates Better Auth banUser errors", async () => {
+    const authError = Object.assign(new Error("Forbidden"), {
+      statusCode: 403,
+    });
+    banUser.mockRejectedValueOnce(authError);
+
+    await expect(
+      service.updateManagerStatus(
+        adminActor,
+        MANAGER_ID,
+        { status: "inactive" },
+        headers
+      )
+    ).rejects.toBe(authError);
+  });
+});
+
+describe("StoreManagerService.deleteManager", () => {
+  let removeUser: ReturnType<typeof vi.fn>;
+  let findManagerById: ReturnType<typeof vi.fn>;
+  let service: StoreManagerService;
+
+  beforeEach(() => {
+    removeUser = vi.fn().mockResolvedValue({ success: true });
+    findManagerById = vi.fn().mockResolvedValue(makeManagerRecord());
+
+    const auth = {
+      api: { removeUser },
+    } as unknown as AuthInstance;
+
+    service = new StoreManagerService(
+      auth,
+      {
+        findByEmail: vi.fn(),
+        findById: findManagerById,
+        findAll: vi.fn(),
+      } as unknown as Pick<
+        StoreManagerRepository,
+        "findByEmail" | "findById" | "findAll"
+      >,
+      { findById: vi.fn() } as unknown as Pick<
+        StoreRepository,
+        "findById"
+      >
+    );
+  });
+
+  it("deletes a store manager via Better Auth removeUser", async () => {
+    const result = await service.deleteManager(
+      adminActor,
+      MANAGER_ID,
+      headers
+    );
+
+    expect(findManagerById).toHaveBeenCalledWith(MANAGER_ID);
+    expect(removeUser).toHaveBeenCalledTimes(1);
+    expect(removeUser).toHaveBeenCalledWith({
+      body: { userId: MANAGER_ID },
+      headers,
+    });
+    expect(result).toEqual({
+      message: "Store manager deleted successfully",
+    });
+  });
+
+  it("forbids non-admin actors from deleting managers", async () => {
+    for (const actor of [managerActor, customerActor]) {
+      await expect(
+        service.deleteManager(actor, MANAGER_ID, headers)
+      ).rejects.toMatchObject({ statusCode: 403 });
+    }
+
+    expect(findManagerById).not.toHaveBeenCalled();
+    expect(removeUser).not.toHaveBeenCalled();
+  });
+
+  it("prevents an admin from deleting their own account", async () => {
+    await expect(
+      service.deleteManager(adminActor, adminActor.id, headers)
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: "You cannot delete your own account",
+    });
+
+    expect(findManagerById).not.toHaveBeenCalled();
+    expect(removeUser).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when the target user is missing or not a manager", async () => {
+    findManagerById.mockResolvedValueOnce(null);
+
+    await expect(
+      service.deleteManager(adminActor, MANAGER_ID, headers)
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      message: "Manager not found",
+    });
+
+    expect(removeUser).not.toHaveBeenCalled();
+  });
+
+  it.each(["admin", "customer", "admin,store_manager"])(
+    "does not allow deleting an account with role %s",
+    async (role) => {
+      findManagerById.mockResolvedValueOnce(makeManagerRecord({ role }));
+
+      await expect(
+        service.deleteManager(adminActor, MANAGER_ID, headers)
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        message: "Only store manager accounts can be deleted",
+      });
+
+      expect(removeUser).not.toHaveBeenCalled();
+    }
+  );
+
+  it("fails with HTTP 500 when Better Auth removeUser returns success: false", async () => {
+    removeUser.mockResolvedValueOnce({ success: false });
+
+    await expect(
+      service.deleteManager(adminActor, MANAGER_ID, headers)
+    ).rejects.toMatchObject({
+      statusCode: 500,
+      message: "Unable to delete manager account",
+    });
+  });
+
+  it("propagates Better Auth removeUser errors", async () => {
+    const authError = Object.assign(new Error("Delete failed"), {
+      statusCode: 500,
+    });
+    removeUser.mockRejectedValueOnce(authError);
+
+    await expect(
+      service.deleteManager(adminActor, MANAGER_ID, headers)
+    ).rejects.toBe(authError);
   });
 });
