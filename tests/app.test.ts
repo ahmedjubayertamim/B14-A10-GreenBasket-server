@@ -320,6 +320,42 @@ describe("Authenticated Express App Integration", () => {
       expect(response.status).toBe(400);
       expect(JSON.stringify(response.body)).not.toContain(secretValue);
     });
+
+    it("should return standardized 400 for invalid Store query params and IDs", async () => {
+      mockAuth.mocks.getSession.mockResolvedValue(
+        makeSession(ADMIN_ID, "admin")
+      );
+
+      const queryRes = await request(authedApp).get(
+        "/api/stores?status=invalid&page=0"
+      );
+      expect(queryRes.status).toBe(400);
+      expect(queryRes.body.success).toBe(false);
+      expect(queryRes.body.message).toBe("Validation failed");
+      expect(queryRes.body.errors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ field: "status" }),
+          expect.objectContaining({ field: "page" }),
+        ])
+      );
+
+      const getIdRes = await request(authedApp).get("/api/stores/not-an-id");
+      const patchIdRes = await request(authedApp)
+        .patch("/api/stores/not-an-id")
+        .send({ name: "Valid Name" });
+      const deleteIdRes = await request(authedApp).delete(
+        "/api/stores/not-an-id"
+      );
+
+      for (const res of [getIdRes, patchIdRes, deleteIdRes]) {
+        expect(res.status).toBe(400);
+        expect(res.body.success).toBe(false);
+        expect(res.body.message).toBe("Validation failed");
+        expect(res.body.errors).toEqual(
+          expect.arrayContaining([expect.objectContaining({ field: "id" })])
+        );
+      }
+    });
   });
 
   describe("Store Manager routes (/api/store-managers)", () => {
@@ -488,7 +524,7 @@ describe("Authenticated Express App Integration", () => {
       expect(response.body.success).toBe(false);
     });
 
-    it("should return 400 for invalid manager IDs", async () => {
+    it("should return standardized 400 for invalid manager IDs and extra fields", async () => {
       mockAuth.mocks.getSession.mockResolvedValue(
         makeSession(ADMIN_ID, "admin")
       );
@@ -499,6 +535,25 @@ describe("Authenticated Express App Integration", () => {
 
       expect(response.status).toBe(400);
       expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe("Validation failed");
+      expect(response.body.errors).toEqual(
+        expect.arrayContaining([expect.objectContaining({ field: "id" })])
+      );
+
+      const massAssignRes = await request(authedApp)
+        .post("/api/store-managers")
+        .send({
+          name: "Alice Manager",
+          email: "alice@example.com",
+          password: "StrongPassword123",
+          storeId: STORE_ID,
+          role: "admin",
+        });
+
+      expect(massAssignRes.status).toBe(400);
+      expect(massAssignRes.body.success).toBe(false);
+      expect(massAssignRes.body.message).toBe("Validation failed");
+      expect(Array.isArray(massAssignRes.body.errors)).toBe(true);
     });
 
     it("should allow store manager to access only their own profile and ID", async () => {

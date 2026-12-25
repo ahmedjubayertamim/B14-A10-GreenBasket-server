@@ -1,6 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
 import { fromNodeHeaders } from "better-auth/node";
-import type { z } from "zod";
 
 import {
   type ManagerActor,
@@ -26,28 +25,6 @@ const createHttpError = (
   error.statusCode = statusCode;
 
   return error;
-};
-
-const parseWithSchema = <TSchema extends z.ZodType>(
-  schema: TSchema,
-  input: unknown
-): z.infer<TSchema> => {
-  const result = schema.safeParse(input);
-
-  if (!result.success) {
-    const message =
-      result.error.issues
-        .map((issue) =>
-          issue.path.length > 0
-            ? `${issue.path.join(".")}: ${issue.message}`
-            : issue.message
-        )
-        .join("; ") || "Invalid request data";
-
-    throw createHttpError(message, 400);
-  }
-
-  return result.data;
 };
 
 const getActor = (res: Response): ManagerActor => {
@@ -83,7 +60,7 @@ export class StoreManagerController {
     next: NextFunction
   ): Promise<void> => {
     try {
-      const data = parseWithSchema(createManagerSchema, req.body);
+      const data = createManagerSchema.parse(req.body);
 
       const manager = await this.service.createManager(
         data,
@@ -107,7 +84,7 @@ export class StoreManagerController {
   ): Promise<void> => {
     try {
       const actor = getActor(res);
-      const query = parseWithSchema(managerQuerySchema, req.query);
+      const query = managerQuerySchema.parse(req.query);
 
       const result = await this.service.getManagers(actor, query);
 
@@ -154,7 +131,7 @@ export class StoreManagerController {
   ): Promise<void> => {
     try {
       const actor = getActor(res);
-      const { id } = parseWithSchema(managerIdParamSchema, req.params);
+      const { id } = managerIdParamSchema.parse(req.params);
 
       const manager = await this.service.getManagerById(actor, id);
 
@@ -175,8 +152,8 @@ export class StoreManagerController {
   ): Promise<void> => {
     try {
       const actor = getActor(res);
-      const { id } = parseWithSchema(managerIdParamSchema, req.params);
-      const data = parseWithSchema(reassignManagerSchema, req.body);
+      const { id } = managerIdParamSchema.parse(req.params);
+      const data = reassignManagerSchema.parse(req.body);
 
       const manager = await this.service.reassignManager(
         actor,
@@ -202,8 +179,8 @@ export class StoreManagerController {
   ): Promise<void> => {
     try {
       const actor = getActor(res);
-      const { id } = parseWithSchema(managerIdParamSchema, req.params);
-      const data = parseWithSchema(updateManagerStatusSchema, req.body);
+      const { id } = managerIdParamSchema.parse(req.params);
+      const data = updateManagerStatusSchema.parse(req.body);
 
       const manager = await this.service.updateManagerStatus(
         actor,
@@ -229,7 +206,7 @@ export class StoreManagerController {
   ): Promise<void> => {
     try {
       const actor = getActor(res);
-      const { id } = parseWithSchema(managerIdParamSchema, req.params);
+      const { id } = managerIdParamSchema.parse(req.params);
 
       const result = await this.service.deleteManager(
         actor,

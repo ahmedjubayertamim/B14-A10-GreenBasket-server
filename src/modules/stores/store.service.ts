@@ -1,7 +1,13 @@
 
-import { getDatabase } from "../../config/database.js";
+import {
+  StoreRepository,
+  storeRepository as defaultStoreRepository,
+} from "./store.repository.js";
 
-import { storeRepository } from "./store.repository.js";
+import {
+  StoreManagerRepository,
+  storeManagerRepository as defaultStoreManagerRepository,
+} from "../store-managers/store-manager.repository.js";
 
 import type {
   CreateStoreDTO,
@@ -24,8 +30,19 @@ const createServiceError = (
 };
 
 export class StoreService {
+  constructor(
+    private readonly storeRepository: Pick<
+      StoreRepository,
+      "create" | "findById" | "findBySlug" | "findAll" | "update" | "delete"
+    > = defaultStoreRepository,
+    private readonly managerRepository: Pick<
+      StoreManagerRepository,
+      "countByStoreId"
+    > = defaultStoreManagerRepository
+  ) {}
+
   async createStore(data: CreateStoreDTO) {
-    const existingStore = await storeRepository.findBySlug(data.slug);
+    const existingStore = await this.storeRepository.findBySlug(data.slug);
 
     if (existingStore) {
       throw createServiceError(
@@ -34,11 +51,11 @@ export class StoreService {
       );
     }
 
-    return storeRepository.create(data);
+    return this.storeRepository.create(data);
   }
 
   async getStoreById(id: string) {
-    const store = await storeRepository.findById(id);
+    const store = await this.storeRepository.findById(id);
 
     if (!store) {
       throw createServiceError("Store not found", 404);
@@ -48,14 +65,14 @@ export class StoreService {
   }
 
   async getAllStores(query: StoreQuery) {
-    return storeRepository.findAll(query);
+    return this.storeRepository.findAll(query);
   }
 
   async updateStore(id: string, data: UpdateStoreDTO) {
     await this.getStoreById(id);
 
     if (data.slug) {
-      const existingStore = await storeRepository.findBySlug(data.slug);
+      const existingStore = await this.storeRepository.findBySlug(data.slug);
 
       if (existingStore && existingStore._id !== id) {
         throw createServiceError(
@@ -65,7 +82,7 @@ export class StoreService {
       }
     }
 
-    const updatedStore = await storeRepository.update(id, data);
+    const updatedStore = await this.storeRepository.update(id, data);
 
     if (!updatedStore) {
       throw createServiceError("Unable to update store", 500);
@@ -77,12 +94,7 @@ export class StoreService {
   async deleteStore(id: string) {
     await this.getStoreById(id);
 
-    const assignedManagers = await getDatabase()
-      .collection("user")
-      .countDocuments({
-        storeId: id,
-        role: "store_manager",
-      });
+    const assignedManagers = await this.managerRepository.countByStoreId(id);
 
     if (assignedManagers > 0) {
       throw createServiceError(
@@ -91,7 +103,7 @@ export class StoreService {
       );
     }
 
-    const deleted = await storeRepository.delete(id);
+    const deleted = await this.storeRepository.delete(id);
 
     if (!deleted) {
       throw createServiceError("Unable to delete store", 500);

@@ -7,6 +7,7 @@ import {
 } from "mongodb";
 
 import { getDatabase } from "../../config/database.js";
+import { isValidObjectId } from "../../utils/object-id.js";
 
 import type {
   ManagerQuery,
@@ -45,9 +46,6 @@ const MANAGER_PROJECTION: Document = {
 };
 
 const MANAGER_ROLE = "store_manager";
-
-const isValidObjectId = (value: string): boolean =>
-  /^[a-fA-F0-9]{24}$/.test(value);
 
 const escapeRegex = (value: string): string =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

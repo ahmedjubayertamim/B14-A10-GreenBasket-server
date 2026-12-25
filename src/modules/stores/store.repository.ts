@@ -2,6 +2,7 @@
 import { ObjectId, type Collection, type Filter } from "mongodb";
 
 import { getDatabase } from "../../config/database.js";
+import { isValidObjectId } from "../../utils/object-id.js";
 
 import type {
   Store,
@@ -30,7 +31,7 @@ export class StoreRepository {
   }
 
   async findById(id: string): Promise<Store | null> {
-    if (!ObjectId.isValid(id)) {
+    if (!isValidObjectId(id)) {
       return null;
     }
 
@@ -94,7 +95,7 @@ export class StoreRepository {
     id: string,
     data: UpdateStoreInput
   ): Promise<Store | null> {
-    if (!ObjectId.isValid(id)) {
+    if (!isValidObjectId(id)) {
       return null;
     }
 
@@ -113,7 +114,7 @@ export class StoreRepository {
   }
 
   async delete(id: string): Promise<boolean> {
-    if (!ObjectId.isValid(id)) {
+    if (!isValidObjectId(id)) {
       return false;
     }
 
@@ -130,7 +131,7 @@ export class StoreRepository {
   ): Promise<boolean> {
     const filter: Filter<Store> = { slug };
 
-    if (excludeId && ObjectId.isValid(excludeId)) {
+    if (excludeId && isValidObjectId(excludeId)) {
       filter._id = { $ne: excludeId } as never;
     }
 

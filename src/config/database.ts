@@ -15,6 +15,30 @@ const initializeIndexes = async (db: Db): Promise<void> => {
     }
   );
 
+  // Stores: optimize status filtering sorted by newest first
+  await db.collection("stores").createIndex(
+    { status: 1, createdAt: -1 },
+    {
+      name: "store_status_createdAt_idx",
+    }
+  );
+
+  // Users / Store Managers: optimize store assignment counts & filtering
+  await db.collection("user").createIndex(
+    { role: 1, storeId: 1 },
+    {
+      name: "user_role_storeId_idx",
+    }
+  );
+
+  // Users / Store Managers: optimize role-scoped listing sorted by newest first
+  await db.collection("user").createIndex(
+    { role: 1, createdAt: -1 },
+    {
+      name: "user_role_createdAt_idx",
+    }
+  );
+
   console.log("Database indexes initialized");
 };
 

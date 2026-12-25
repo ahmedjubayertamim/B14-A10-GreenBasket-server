@@ -5,6 +5,8 @@ import { storeService } from "./store.service.js";
 
 import {
   createStoreSchema,
+  storeIdParamSchema,
+  storeQuerySchema,
   updateStoreSchema,
 } from "./store.validation.js";
 
@@ -35,16 +37,9 @@ export class StoreController {
     next: NextFunction
   ): Promise<void> => {
     try {
-      const result = await storeService.getAllStores({
-        status: req.query.status as
-          | "active"
-          | "inactive"
-          | "suspended"
-          | undefined,
-        search: req.query.search as string | undefined,
-        page: Number(req.query.page) || 1,
-        limit: Number(req.query.limit) || 10,
-      });
+      const query = storeQuerySchema.parse(req.query);
+
+      const result = await storeService.getAllStores(query);
 
       res.status(200).json({
         success: true,
@@ -68,9 +63,9 @@ export class StoreController {
     next: NextFunction
   ): Promise<void> => {
     try {
-      const store = await storeService.getStoreById(
-        req.params.id as string
-      );
+      const { id } = storeIdParamSchema.parse(req.params);
+
+      const store = await storeService.getStoreById(id);
 
       res.status(200).json({
         success: true,
@@ -88,12 +83,10 @@ export class StoreController {
     next: NextFunction
   ): Promise<void> => {
     try {
+      const { id } = storeIdParamSchema.parse(req.params);
       const data = updateStoreSchema.parse(req.body);
 
-      const store = await storeService.updateStore(
-        req.params.id as string,
-        data
-      );
+      const store = await storeService.updateStore(id, data);
 
       res.status(200).json({
         success: true,
@@ -111,9 +104,9 @@ export class StoreController {
     next: NextFunction
   ): Promise<void> => {
     try {
-      const result = await storeService.deleteStore(
-        req.params.id as string
-      );
+      const { id } = storeIdParamSchema.parse(req.params);
+
+      const result = await storeService.deleteStore(id);
 
       res.status(200).json({
         success: true,

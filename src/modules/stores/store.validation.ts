@@ -1,7 +1,29 @@
 
 import { z } from "zod";
 
-export const storeAddressSchema = z.object({
+import { objectIdSchema } from "../../utils/object-id.js";
+
+const httpUrlSchema = z.url().refine((value) => {
+  try {
+    const protocol = new URL(value).protocol;
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}, "Logo URL must use http or https");
+
+export const storeIdParamSchema = z.strictObject({
+  id: objectIdSchema,
+});
+
+export const storeQuerySchema = z.strictObject({
+  status: z.enum(["active", "inactive", "suspended"]).optional(),
+  search: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+});
+
+export const storeAddressSchema = z.strictObject({
   street: z.string().trim().min(1, "Street is required"),
   city: z.string().trim().min(1, "City is required"),
   district: z.string().trim().min(1, "District is required"),
@@ -9,7 +31,7 @@ export const storeAddressSchema = z.object({
   country: z.string().trim().min(1, "Country is required"),
 });
 
-export const createStoreSchema = z.object({
+export const createStoreSchema = z.strictObject({
   name: z.string().trim().min(2).max(100),
 
   slug: z
@@ -21,17 +43,21 @@ export const createStoreSchema = z.object({
 
   description: z.string().trim().max(1000).optional(),
 
-  email: z.string().trim().email(),
+  email: z
+    .string()
+    .trim()
+    .email()
+    .transform((value) => value.toLowerCase()),
 
   phone: z.string().trim().min(7).max(20),
 
   address: storeAddressSchema,
 
-  logo: z.string().url().optional(),
+  logo: httpUrlSchema.optional(),
 });
 
 export const updateStoreSchema = z
-  .object({
+  .strictObject({
     name: z.string().trim().min(2).max(100).optional(),
 
     slug: z
@@ -44,13 +70,18 @@ export const updateStoreSchema = z
 
     description: z.string().trim().max(1000).optional(),
 
-    email: z.string().trim().email().optional(),
+    email: z
+      .string()
+      .trim()
+      .email()
+      .transform((value) => value.toLowerCase())
+      .optional(),
 
     phone: z.string().trim().min(7).max(20).optional(),
 
     address: storeAddressSchema.optional(),
 
-    logo: z.string().url().optional(),
+    logo: httpUrlSchema.optional(),
 
     status: z.enum(["active", "inactive", "suspended"]).optional(),
   })
@@ -59,5 +90,5 @@ export const updateStoreSchema = z
   });
 
 export type CreateStoreDTO = z.infer<typeof createStoreSchema>;
-
 export type UpdateStoreDTO = z.infer<typeof updateStoreSchema>;
+export type StoreQueryDTO = z.infer<typeof storeQuerySchema>;
