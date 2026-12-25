@@ -1,32 +1,44 @@
 
 import app from "./app.js";
 import { env } from "./config/env.js";
+import {
+  connectDatabase,
+  disconnectDatabase,
+} from "./config/database.js";
 
-const server = app.listen(env.PORT, () => {
-  console.log("================================");
-  console.log("GreenBasket API Server");
-  console.log(`Environment: ${env.NODE_ENV}`);
-  console.log(`URL: http://localhost:${env.PORT}`);
-  console.log("================================");
-});
+const startServer = async (): Promise<void> => {
+  try {
+    await connectDatabase();
 
-server.on("error", (error) => {
-  console.error("Server startup failed:", error);
-  process.exit(1);
-});
+    const server = app.listen(env.PORT, () => {
+      console.log("================================");
+      console.log("GreenBasket API Server");
+      console.log(`Environment: ${env.NODE_ENV}`);
+      console.log(`URL: http://localhost:${env.PORT}`);
+      console.log("Database: Connected");
+      console.log("================================");
+    });
 
-const shutdown = (signal: string) => {
-  console.log(`${signal} received. Shutting down...`);
+    const shutdown = (signal: string): void => {
+      console.log(`${signal} received. Shutting down...`);
 
-  server.close((error) => {
-    if (error) {
-      console.error(error);
-      process.exit(1);
-    }
+      server.close(async (error) => {
+        if (error) {
+          console.error("Server shutdown error:", error);
+          process.exitCode = 1;
+        }
 
-    process.exit(0);
-  });
+        await disconnectDatabase();
+      });
+    };
+
+    process.once("SIGINT", () => shutdown("SIGINT"));
+    process.once("SIGTERM", () => shutdown("SIGTERM"));
+  } catch (error) {
+    console.error("Application startup failed:", error);
+    await disconnectDatabase();
+    process.exit(1);
+  }
 };
 
-process.on("SIGINT", () => shutdown("SIGINT"));
-process.on("SIGTERM", () => shutdown("SIGTERM"));
+void startServer();

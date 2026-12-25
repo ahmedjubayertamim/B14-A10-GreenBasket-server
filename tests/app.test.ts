@@ -15,13 +15,13 @@ describe("GreenBasket API", () => {
     );
   });
 
-  it("should return healthy status from health route", async () => {
+  it("should report database as disconnected when not connected", async () => {
     const response = await request(app).get("/api/health");
 
-    expect(response.status).toBe(200);
-    expect(response.body.success).toBe(true);
-    expect(response.body.data.status).toBe("healthy");
-    expect(response.body.data.timestamp).toBeDefined();
+    expect(response.status).toBe(503);
+    expect(response.body.success).toBe(false);
+    expect(response.body.data.status).toBe("unavailable");
+    expect(response.body.data.database).toBe("disconnected");
   });
 
   it("should return 404 for unknown routes", async () => {

@@ -7,9 +7,22 @@ const envSchema = z.object({
     .enum(["development", "production", "test"])
     .default("development"),
 
-  PORT: z.coerce.number().int().positive().max(65535).default(5000),
+  PORT: z.coerce
+    .number()
+    .int()
+    .positive()
+    .max(65535)
+    .default(5000),
 
-  CLIENT_URL: z.url().default("http://localhost:3000"),
+  CLIENT_URL: z
+    .url()
+    .default("http://localhost:3000"),
+
+  MONGODB_URI: z.string().min(1).optional(),
+
+  MONGODB_DB_NAME: z
+    .string()
+    .default("greenbasket"),
 });
 
 const result = envSchema.safeParse(process.env);
