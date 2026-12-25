@@ -1,0 +1,141 @@
+
+import { ObjectId, type Collection, type Filter } from "mongodb";
+
+import { getDatabase } from "../../config/database.js";
+
+import type {
+  Store,
+  CreateStoreInput,
+  UpdateStoreInput,
+  StoreQuery,
+} from "./store.types.js";
+
+const getCollection = (): Collection<Store> => {
+  return getDatabase().collection<Store>("stores");
+};
+
+export class StoreRepository {
+  async create(data: CreateStoreInput): Promise<Store> {
+    const store: Store = {
+      _id: new ObjectId().toHexString(),
+      ...data,
+      status: "active",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    await getCollection().insertOne(store);
+
+    return store;
+  }
+
+  async findById(id: string): Promise<Store | null> {
+    if (!ObjectId.isValid(id)) {
+      return null;
+    }
+
+    return getCollection().findOne({ _id: id } as Filter<Store>);
+  }
+
+  async findBySlug(slug: string): Promise<Store | null> {
+    return getCollection().findOne({ slug } as Filter<Store>);
+  }
+
+  async findAll(query: StoreQuery): Promise<{
+    stores: Store[];
+    total: number;
+    page: number;
+    limit: number;
+  }> {
+    const page = Math.max(1, query.page ?? 1);
+    const limit = Math.min(100, Math.max(1, query.limit ?? 10));
+
+    const filter: Filter<Store> = {};
+
+    if (query.status) {
+      filter.status = query.status;
+    }
+
+    if (query.search) {
+      const escapedSearch = query.search.replace(
+        /[.*+?^${}()|[\]\\]/g,
+        "\\$&"
+      );
+
+      filter.$or = [
+        { name: { $regex: escapedSearch, $options: "i" } },
+        { email: { $regex: escapedSearch, $options: "i" } },
+        { phone: { $regex: escapedSearch, $options: "i" } },
+      ];
+    }
+
+    const collection = getCollection();
+
+    const [stores, total] = await Promise.all([
+      collection
+        .find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .toArray(),
+
+      collection.countDocuments(filter),
+    ]);
+
+    return {
+      stores,
+      total,
+      page,
+      limit,
+    };
+  }
+
+  async update(
+    id: string,
+    data: UpdateStoreInput
+  ): Promise<Store | null> {
+    if (!ObjectId.isValid(id)) {
+      return null;
+    }
+
+    const result = await getCollection().findOneAndUpdate(
+      { _id: id } as Filter<Store>,
+      {
+        $set: {
+          ...data,
+          updatedAt: new Date(),
+        },
+      },
+      { returnDocument: "after" }
+    );
+
+    return result;
+  }
+
+  async delete(id: string): Promise<boolean> {
+    if (!ObjectId.isValid(id)) {
+      return false;
+    }
+
+    const result = await getCollection().deleteOne({
+      _id: id,
+    } as Filter<Store>);
+
+    return result.deletedCount === 1;
+  }
+
+  async existsBySlug(
+    slug: string,
+    excludeId?: string
+  ): Promise<boolean> {
+    const filter: Filter<Store> = { slug };
+
+    if (excludeId && ObjectId.isValid(excludeId)) {
+      filter._id = { $ne: excludeId } as never;
+    }
+
+    return (await getCollection().countDocuments(filter)) > 0;
+  }
+}
+
+export const storeRepository = new StoreRepository();

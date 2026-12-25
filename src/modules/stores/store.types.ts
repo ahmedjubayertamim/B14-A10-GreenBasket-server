@@ -1,0 +1,57 @@
+
+export type StoreStatus = "active" | "inactive" | "suspended";
+
+export interface StoreAddress {
+  street: string;
+  city: string;
+  district: string;
+  postalCode?: string;
+  country: string;
+}
+
+export interface Store {
+  _id: string;
+  name: string;
+  slug: string;
+  description?: string;
+
+  email: string;
+  phone: string;
+
+  address: StoreAddress;
+
+  logo?: string;
+
+  status: StoreStatus;
+
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface CreateStoreInput {
+  name: string;
+  slug: string;
+  description?: string;
+  email: string;
+  phone: string;
+  address: StoreAddress;
+  logo?: string;
+}
+
+export interface UpdateStoreInput {
+  name?: string;
+  slug?: string;
+  description?: string;
+  email?: string;
+  phone?: string;
+  address?: StoreAddress;
+  logo?: string;
+  status?: StoreStatus;
+}
+
+export interface StoreQuery {
+  status?: StoreStatus;
+  search?: string;
+  page?: number;
+  limit?: number;
+}

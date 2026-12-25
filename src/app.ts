@@ -4,46 +4,117 @@ import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
 
+import { toNodeHandler } from "better-auth/node";
+import type { createAuth } from "./config/auth.js";
+
 import { env } from "./config/env.js";
+
 import healthRoutes from "./routes/health.route.js";
+import { createStoreRoutes } from "./modules/stores/store.routes.js";
+
+import {
+  requireAuth,
+  requireRole,
+} from "./middleware/auth.middleware.js";
 
 import {
   notFound,
   globalErrorHandler,
 } from "./middleware/error.middleware.js";
 
-const app = express();
+type AuthInstance = ReturnType<typeof createAuth>;
 
-// Security middleware
-app.use(helmet());
+export const createApp = (auth?: AuthInstance) => {
+  const app = express();
 
-// CORS configuration
-app.use(
-  cors({
-    origin: env.CLIENT_URL,
-    credentials: true,
-  })
-);
+  // Security middleware
+  app.use(helmet());
 
-// Request parsers
-app.use(express.json({ limit: "1mb" }));
-app.use(express.urlencoded({ extended: true }));
-app.use(cookieParser());
+  // CORS configuration
+  app.use(
+    cors({
+      origin: env.CLIENT_URL,
+      credentials: true,
+    })
+  );
 
-// Root route
-app.get("/", (_req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "Welcome to GreenBasket REST API",
-    version: "1.0.0",
+  // Better Auth handler MUST precede body parsers
+  if (auth) {
+    app.all("/api/auth/*splat", toNodeHandler(auth));
+  }
+
+  // Request parsers
+  app.use(express.json({ limit: "1mb" }));
+  app.use(express.urlencoded({ extended: true }));
+  app.use(cookieParser());
+
+  // Root route
+  app.get("/", (_req, res) => {
+    res.status(200).json({
+      success: true,
+      message: "Welcome to GreenBasket REST API",
+      version: "1.0.0",
+    });
   });
-});
 
-// API routes
-app.use("/api/health", healthRoutes);
+  // Health routes
+  app.use("/api/health", healthRoutes);
 
-// Error handling
-app.use(notFound);
-app.use(globalErrorHandler);
+  // Store management routes (Admin only)
+  if (auth) {
+    app.use("/api/stores", createStoreRoutes(auth));
+  }
+
+  // Protected routes
+  if (auth) {
+    // Any authenticated user
+    app.get(
+      "/api/protected/me",
+      requireAuth(auth),
+      (_req, res) => {
+        res.status(200).json({
+          success: true,
+          message: "Authenticated successfully",
+          user: res.locals.authSession.user,
+        });
+      }
+    );
+
+    // Admin only
+    app.get(
+      "/api/protected/admin",
+      requireAuth(auth),
+      requireRole("admin"),
+      (_req, res) => {
+        res.status(200).json({
+          success: true,
+          message: "Admin access granted",
+        });
+      }
+    );
+
+    // Store Manager only
+    app.get(
+      "/api/protected/store-manager",
+      requireAuth(auth),
+      requireRole("store_manager"),
+      (_req, res) => {
+        res.status(200).json({
+          success: true,
+          message: "Store Manager access granted",
+        });
+      }
+    );
+  }
+
+  // 404 and global error handling
+  app.use(notFound);
+  app.use(globalErrorHandler);
+
+  return app;
+};
+
+// Default app instance for isolated API tests
+const app = createApp();
 
 export default app;

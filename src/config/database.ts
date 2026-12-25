@@ -5,6 +5,19 @@ import { env } from "./env.js";
 let client: MongoClient | null = null;
 let database: Db | null = null;
 
+const initializeIndexes = async (db: Db): Promise<void> => {
+  // Stores: prevent duplicate slugs
+  await db.collection("stores").createIndex(
+    { slug: 1 },
+    {
+      unique: true,
+      name: "unique_store_slug",
+    }
+  );
+
+  console.log("Database indexes initialized");
+};
+
 export const connectDatabase = async (): Promise<Db> => {
   if (database) {
     return database;
@@ -27,6 +40,9 @@ export const connectDatabase = async (): Promise<Db> => {
     const db = mongoClient.db(env.MONGODB_DB_NAME);
 
     await db.command({ ping: 1 });
+
+    // Initialize indexes before accepting API requests
+    await initializeIndexes(db);
 
     client = mongoClient;
     database = db;
@@ -61,4 +77,12 @@ export const disconnectDatabase = async (): Promise<void> => {
 
     console.log("MongoDB disconnected");
   }
+};
+
+export const getMongoClient = (): MongoClient => {
+  if (!client) {
+    throw new Error("MongoDB client is not connected");
+  }
+
+  return client;
 };

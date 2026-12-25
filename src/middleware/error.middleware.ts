@@ -31,7 +31,26 @@ export const globalErrorHandler = (
   const err = error as Error & {
     status?: number;
     statusCode?: number;
+    code?: number;
+    keyPattern?: Record<string, unknown>;
   };
+
+  // MongoDB duplicate-key error
+  if (err?.code === 11000) {
+    const duplicateField = Object.keys(
+      err.keyPattern ?? {}
+    )[0];
+
+    res.status(409).json({
+      success: false,
+      message:
+        duplicateField === "slug"
+          ? "A store with this slug already exists."
+          : "A record with this unique value already exists.",
+    });
+
+    return;
+  }
 
   const candidate = err?.statusCode ?? err?.status;
 
