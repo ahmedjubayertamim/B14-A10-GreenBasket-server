@@ -1,0 +1,52 @@
+{
+  "name": "greenbasket-server",
+  "version": "1.0.0",
+  "description": "GreenBasket Smart Grocery Marketplace REST API",
+  "main": "dist/server.js",
+  "scripts": {
+    "test": "vitest run",
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ahmedjubayertamim/B14-A10-GreenBasket-server.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/ahmedjubayertamim/B14-A10-GreenBasket-server/issues"
+  },
+  "homepage": "https://github.com/ahmedjubayertamim/B14-A10-GreenBasket-server#readme",
+  "dependencies": {
+    "better-auth": "^1.7.32",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "mongodb": "^7.10.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/cookie-parser": "^1.4.10",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.19.5",
+    "@types/supertest": "^7.2.1",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "private": true
+}
