@@ -206,6 +206,120 @@ describe("Authenticated Express App Integration", () => {
       expect(response.body.data).toHaveLength(1);
       expect(response.body.pagination.total).toBe(1);
     });
+
+    it("should return 400 with field errors for invalid POST /api/stores body", async () => {
+      mockAuth.mocks.getSession.mockResolvedValue(
+        makeSession(ADMIN_ID, "admin")
+      );
+
+      const response = await request(authedApp)
+        .post("/api/stores")
+        .send({ name: "A" });
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe("Validation failed");
+      expect(Array.isArray(response.body.errors)).toBe(true);
+      expect(response.body.errors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ field: "name" }),
+          expect.objectContaining({ field: "slug" }),
+          expect.objectContaining({ field: "email" }),
+          expect.objectContaining({ field: "phone" }),
+          expect.objectContaining({ field: "address" }),
+        ])
+      );
+      expect(response.body.stack).toBeUndefined();
+    });
+
+    it("should return 400 with field errors for invalid PATCH /api/stores/:id body", async () => {
+      mockAuth.mocks.getSession.mockResolvedValue(
+        makeSession(ADMIN_ID, "admin")
+      );
+
+      const invalidFieldsRes = await request(authedApp)
+        .patch(`/api/stores/${STORE_ID}`)
+        .send({ status: "archived", slug: "INVALID SLUG!" });
+
+      expect(invalidFieldsRes.status).toBe(400);
+      expect(invalidFieldsRes.body.success).toBe(false);
+      expect(invalidFieldsRes.body.message).toBe("Validation failed");
+      expect(invalidFieldsRes.body.errors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ field: "slug" }),
+          expect.objectContaining({ field: "status" }),
+        ])
+      );
+
+      const emptyBodyRes = await request(authedApp)
+        .patch(`/api/stores/${STORE_ID}`)
+        .send({});
+
+      expect(emptyBodyRes.status).toBe(400);
+      expect(emptyBodyRes.body.success).toBe(false);
+      expect(emptyBodyRes.body.message).toBe("Validation failed");
+      expect(emptyBodyRes.body.errors).toEqual([
+        { field: "", message: "At least one field must be provided" },
+      ]);
+    });
+
+    it("should allow valid POST /api/stores and PATCH /api/stores/:id requests", async () => {
+      mockAuth.mocks.getSession.mockResolvedValue(
+        makeSession(ADMIN_ID, "admin")
+      );
+      vi.spyOn(storeRepository, "findBySlug").mockResolvedValue(null);
+      vi.spyOn(storeRepository, "create").mockResolvedValue(activeStore);
+      vi.spyOn(storeRepository, "findById").mockResolvedValue(activeStore);
+      vi.spyOn(storeRepository, "update").mockResolvedValue({
+        ...activeStore,
+        name: "Fresh Market Updated",
+      });
+
+      const createRes = await request(authedApp)
+        .post("/api/stores")
+        .send({
+          name: "Fresh Market",
+          slug: "fresh-market",
+          email: "market@example.com",
+          phone: "1234567",
+          address: {
+            street: "1 Main St",
+            city: "Dhaka",
+            district: "Dhaka",
+            country: "Bangladesh",
+          },
+        });
+
+      expect(createRes.status).toBe(201);
+      expect(createRes.body.success).toBe(true);
+      expect(createRes.body.data._id).toBe(STORE_ID);
+
+      const updateRes = await request(authedApp)
+        .patch(`/api/stores/${STORE_ID}`)
+        .send({ name: "Fresh Market Updated" });
+
+      expect(updateRes.status).toBe(200);
+      expect(updateRes.body.success).toBe(true);
+      expect(updateRes.body.data.name).toBe("Fresh Market Updated");
+    });
+
+    it("should not expose sensitive submitted values in ZodError responses", async () => {
+      mockAuth.mocks.getSession.mockResolvedValue(
+        makeSession(ADMIN_ID, "admin")
+      );
+
+      const secretValue = "MySuperSecretValue123!";
+      const response = await request(authedApp)
+        .post("/api/stores")
+        .send({
+          name: "Valid Name",
+          slug: secretValue,
+          email: secretValue,
+        });
+
+      expect(response.status).toBe(400);
+      expect(JSON.stringify(response.body)).not.toContain(secretValue);
+    });
   });
 
   describe("Store Manager routes (/api/store-managers)", () => {

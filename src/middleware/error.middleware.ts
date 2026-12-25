@@ -5,6 +5,8 @@ import type {
   NextFunction,
 } from "express";
 
+import { ZodError } from "zod";
+
 import { env } from "../config/env.js";
 
 export const notFound = (
@@ -25,6 +27,22 @@ export const globalErrorHandler = (
 ): void => {
   if (res.headersSent) {
     next(error);
+    return;
+  }
+
+  // Zod validation error
+  if (error instanceof ZodError) {
+    const errors = error.issues.map((issue) => ({
+      field: issue.path.join("."),
+      message: issue.message,
+    }));
+
+    res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors,
+    });
+
     return;
   }
 
