@@ -12,6 +12,11 @@ import { env } from "./config/env.js";
 import healthRoutes from "./routes/health.route.js";
 import { createStoreRoutes } from "./modules/stores/store.routes.js";
 import { createStoreManagerRoutes } from "./modules/store-managers/store-manager.routes.js";
+import {
+  createProductRoutes,
+  createStoreProductRoutes,
+  createStoreCatalogueRoutes,
+} from "./modules/products/product.routes.js";
 
 import {
   requireAuth,
@@ -61,6 +66,9 @@ export const createApp = (auth?: AuthInstance) => {
   // Health routes
   app.use("/api/health", healthRoutes);
 
+  // Public store catalogue (no auth). Mounted before admin store routes.
+  app.use("/api/stores", createStoreCatalogueRoutes());
+
   // Store management routes (Admin only)
   if (auth) {
     app.use("/api/stores", createStoreRoutes(auth));
@@ -69,6 +77,16 @@ export const createApp = (auth?: AuthInstance) => {
   // Store manager routes (Admin and Store Manager)
   if (auth) {
     app.use("/api/store-managers", createStoreManagerRoutes(auth));
+  }
+
+  // Product management routes (Admin only)
+  if (auth) {
+    app.use("/api/products", createProductRoutes(auth));
+  }
+
+  // Store-product assignment/management routes (Admin + Store Manager; ownership in service)
+  if (auth) {
+    app.use("/api/store-products", createStoreProductRoutes(auth));
   }
 
   // Protected routes
