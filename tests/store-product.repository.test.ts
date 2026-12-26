@@ -1,0 +1,332 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { Decimal128, type Db } from "mongodb";
+
+import * as database from "../src/config/database.js";
+import { StoreProductRepository } from "../src/modules/products/store-product.repository.js";
+import type { StoreProduct } from "../src/modules/products/store-product.types.js";
+import { isValidObjectId } from "../src/utils/object-id.js";
+
+const ASSIGNMENT_ID = "507f1f77bcf86cd799439011";
+const STORE_ID = "507f1f77bcf86cd799439012";
+const PRODUCT_ID = "507f1f77bcf86cd799439013";
+const NOW = new Date("2026-01-01T00:00:00.000Z");
+
+const sampleDocument: StoreProduct = {
+  _id: ASSIGNMENT_ID,
+  storeId: STORE_ID,
+  productId: PRODUCT_ID,
+  sellingPrice: Decimal128.fromString("120.50"),
+  costPrice: Decimal128.fromString("95.25"),
+  stockQuantity: Decimal128.fromString("42.500"),
+  lowStockThreshold: Decimal128.fromString("5.000"),
+  availability: "available",
+  isFeatured: true,
+  createdAt: NOW,
+  updatedAt: NOW,
+};
+
+const createMockCollection = () => {
+  const toArray = vi.fn().mockResolvedValue([sampleDocument]);
+  const limit = vi.fn().mockReturnValue({ toArray });
+  const skip = vi.fn().mockReturnValue({ limit });
+  const sort = vi.fn().mockReturnValue({ skip });
+
+  const aggregateToArray = vi.fn().mockResolvedValue([
+    { items: [sampleDocument], totalCount: [{ count: 1 }] },
+  ]);
+  const aggregate = vi.fn().mockReturnValue({ toArray: aggregateToArray });
+
+  return {
+    collection: {
+      insertOne: vi.fn().mockResolvedValue({ acknowledged: true }),
+      findOne: vi.fn().mockResolvedValue(sampleDocument),
+      find: vi.fn().mockReturnValue({ sort }),
+      countDocuments: vi.fn().mockResolvedValue(1),
+      findOneAndUpdate: vi.fn().mockResolvedValue(sampleDocument),
+      deleteOne: vi.fn().mockResolvedValue({ deletedCount: 1 }),
+      aggregate,
+    },
+    cursor: { sort, skip, limit, toArray, aggregateToArray },
+  };
+};
+
+describe("StoreProductRepository", () => {
+  let repo: StoreProductRepository;
+  let mock: ReturnType<typeof createMockCollection>;
+  let dbCollectionSpy: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    repo = new StoreProductRepository();
+    mock = createMockCollection();
+    dbCollectionSpy = vi.fn().mockReturnValue(mock.collection);
+
+    vi.spyOn(database, "getDatabase").mockReturnValue({
+      collection: dbCollectionSpy,
+    } as unknown as Db);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("should store Decimal128 values in MongoDB and return exact decimal strings", async () => {
+    const record = await repo.create({
+      storeId: STORE_ID,
+      productId: PRODUCT_ID,
+      sellingPrice: "120.50",
+      costPrice: "95.25",
+      stockQuantity: "42.500",
+    });
+
+    expect(dbCollectionSpy).toHaveBeenCalledWith("store_products");
+    expect(mock.collection.insertOne).toHaveBeenCalledTimes(1);
+
+    const insertedDoc = mock.collection.insertOne.mock
+      .calls[0]?.[0] as StoreProduct;
+    expect(isValidObjectId(insertedDoc._id)).toBe(true);
+    expect(insertedDoc.sellingPrice).toBeInstanceOf(Decimal128);
+    expect(insertedDoc.costPrice).toBeInstanceOf(Decimal128);
+    expect(insertedDoc.stockQuantity).toBeInstanceOf(Decimal128);
+    expect(insertedDoc.lowStockThreshold).toBeInstanceOf(Decimal128);
+    expect(insertedDoc.sellingPrice.toString()).toBe("120.50");
+    expect(insertedDoc.costPrice?.toString()).toBe("95.25");
+    expect(insertedDoc.stockQuantity.toString()).toBe("42.500");
+    expect(insertedDoc.lowStockThreshold.toString()).toBe("0");
+
+    expect(record).toEqual({
+      _id: insertedDoc._id,
+      storeId: STORE_ID,
+      productId: PRODUCT_ID,
+      sellingPrice: "120.50",
+      costPrice: "95.25",
+      stockQuantity: "42.500",
+      lowStockThreshold: "0",
+      availability: "available",
+      isFeatured: false,
+      createdAt: insertedDoc.createdAt,
+      updatedAt: insertedDoc.updatedAt,
+    });
+  });
+
+  it("should omit costPrice when not provided", async () => {
+    const record = await repo.create({
+      storeId: STORE_ID,
+      productId: PRODUCT_ID,
+      sellingPrice: "10.00",
+      stockQuantity: "5",
+    });
+
+    const insertedDoc = mock.collection.insertOne.mock
+      .calls[0]?.[0] as StoreProduct;
+    expect("costPrice" in insertedDoc).toBe(false);
+    expect("costPrice" in record).toBe(false);
+  });
+
+  it("should propagate MongoDB duplicate-key errors (11000)", async () => {
+    const dupError = Object.assign(new Error("duplicate key"), {
+      code: 11000,
+      keyPattern: { storeId: 1, productId: 1 },
+    });
+    mock.collection.insertOne.mockRejectedValueOnce(dupError);
+
+    await expect(
+      repo.create({
+        storeId: STORE_ID,
+        productId: PRODUCT_ID,
+        sellingPrice: "120.50",
+        stockQuantity: "10",
+      })
+    ).rejects.toMatchObject({
+      code: 11000,
+      keyPattern: { storeId: 1, productId: 1 },
+    });
+  });
+
+  it("should guard findById and findByStoreAndProduct against invalid IDs", async () => {
+    expect(await repo.findById("bad-id")).toBeNull();
+    expect(await repo.findByStoreAndProduct("bad", PRODUCT_ID)).toBeNull();
+    expect(await repo.findByStoreAndProduct(STORE_ID, "bad")).toBeNull();
+    expect(mock.collection.findOne).not.toHaveBeenCalled();
+
+    const record = await repo.findByStoreAndProduct(STORE_ID, PRODUCT_ID);
+    expect(mock.collection.findOne).toHaveBeenCalledWith({
+      storeId: STORE_ID,
+      productId: PRODUCT_ID,
+    });
+    expect(record?.sellingPrice).toBe("120.50");
+    expect(record?.stockQuantity).toBe("42.500");
+  });
+
+  it("should filter with Decimal128 price ranges, boolean isFeatured=false, sort, and pagination", async () => {
+    const result = await repo.findAll({
+      storeId: STORE_ID,
+      productId: PRODUCT_ID,
+      availability: "available",
+      isFeatured: false,
+      minPrice: "10.00",
+      maxPrice: "200.99",
+      page: 2,
+      limit: 20,
+    });
+
+    const filterArg = mock.collection.find.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(filterArg.storeId).toBe(STORE_ID);
+    expect(filterArg.productId).toBe(PRODUCT_ID);
+    expect(filterArg.availability).toBe("available");
+    expect(filterArg.isFeatured).toBe(false);
+
+    const sellingPriceFilter = filterArg.sellingPrice as {
+      $gte: Decimal128;
+      $lte: Decimal128;
+    };
+    expect(sellingPriceFilter.$gte).toBeInstanceOf(Decimal128);
+    expect(sellingPriceFilter.$lte).toBeInstanceOf(Decimal128);
+    expect(sellingPriceFilter.$gte.toString()).toBe("10.00");
+    expect(sellingPriceFilter.$lte.toString()).toBe("200.99");
+
+    expect(mock.cursor.sort).toHaveBeenCalledWith({ createdAt: -1 });
+    expect(mock.cursor.skip).toHaveBeenCalledWith(20);
+    expect(mock.cursor.limit).toHaveBeenCalledWith(20);
+    expect(result).toEqual({
+      storeProducts: [
+        {
+          _id: ASSIGNMENT_ID,
+          storeId: STORE_ID,
+          productId: PRODUCT_ID,
+          sellingPrice: "120.50",
+          costPrice: "95.25",
+          stockQuantity: "42.500",
+          lowStockThreshold: "5.000",
+          availability: "available",
+          isFeatured: true,
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+      ],
+      total: 1,
+      page: 2,
+      limit: 20,
+    });
+  });
+
+  it("findCustomerCatalogue uses aggregation (lookup+active match+facet) and returns customer-safe decimals", async () => {
+    const result = await repo.findCustomerCatalogue({
+      storeId: STORE_ID,
+      isFeatured: true,
+      minPrice: "10.00",
+      maxPrice: "200.99",
+      page: 2,
+      limit: 5,
+    });
+
+    expect(mock.collection.aggregate).toHaveBeenCalledTimes(1);
+    const pipeline = mock.collection.aggregate.mock.calls[0][0] as any[];
+    expect(pipeline[0]).toMatchObject({ $match: { storeId: STORE_ID, availability: "available", isFeatured: true } });
+    const priceMatch = pipeline[0].$match.sellingPrice;
+    expect(priceMatch.$gte).toBeInstanceOf(Decimal128);
+    expect(priceMatch.$lte).toBeInstanceOf(Decimal128);
+    expect(priceMatch.$gte.toString()).toBe("10.00");
+    expect(priceMatch.$lte.toString()).toBe("200.99");
+
+    expect(pipeline[1]).toEqual({ $lookup: { from: "products", localField: "productId", foreignField: "_id", as: "product" } });
+    expect(pipeline[2]).toEqual({ $unwind: "$product" });
+    expect(pipeline[3]).toEqual({ $match: { "product.status": "active" } });
+    expect(pipeline[4]).toEqual({ $sort: { createdAt: -1 } });
+
+    const facet = pipeline[5].$facet;
+    expect(facet.items[0]).toEqual({ $skip: 5 });
+    expect(facet.items[1]).toEqual({ $limit: 5 });
+    // projection must not include costPrice
+    expect(facet.items[2].$project.costPrice).toBeUndefined();
+    expect(facet.items[2].$project.sellingPrice).toBe(1);
+
+    expect(result.total).toBe(1);
+    expect(result.page).toBe(2);
+    expect(result.limit).toBe(5);
+    expect(result.storeProducts[0]).not.toHaveProperty("costPrice");
+    expect(result.storeProducts[0].sellingPrice).toBe("120.50");
+    expect(result.storeProducts[0].stockQuantity).toBe("42.500");
+  });
+
+  it("findCustomerCatalogue returns empty result for invalid IDs without querying", async () => {
+    const r = await repo.findCustomerCatalogue({ storeId: "bad" } as any);
+    expect(r).toEqual({ storeProducts: [], total: 0, page: 1, limit: 10 });
+    expect(mock.collection.aggregate).not.toHaveBeenCalled();
+  });
+
+  it("should return empty results in findAll for invalid storeId or productId", async () => {
+    expect(await repo.findAll({ storeId: "bad" })).toEqual({
+      storeProducts: [],
+      total: 0,
+      page: 1,
+      limit: 10,
+    });
+    expect(await repo.findAll({ productId: "bad" })).toEqual({
+      storeProducts: [],
+      total: 0,
+      page: 1,
+      limit: 10,
+    });
+    expect(mock.collection.find).not.toHaveBeenCalled();
+  });
+
+  it("should convert Decimal128 fields in focused update methods", async () => {
+    await repo.updatePricing(ASSIGNMENT_ID, {
+      sellingPrice: "130.00",
+      costPrice: "100.50",
+    });
+
+    const pricingSet = mock.collection.findOneAndUpdate.mock.calls[0]?.[1]
+      .$set as Partial<StoreProduct>;
+    expect(pricingSet.sellingPrice).toBeInstanceOf(Decimal128);
+    expect(pricingSet.sellingPrice?.toString()).toBe("130.00");
+    expect(pricingSet.costPrice?.toString()).toBe("100.50");
+
+    await repo.updateInventory(ASSIGNMENT_ID, {
+      stockQuantity: "15.250",
+      lowStockThreshold: "2.500",
+    });
+
+    const inventorySet = mock.collection.findOneAndUpdate.mock.calls[1]?.[1]
+      .$set as Partial<StoreProduct>;
+    expect(inventorySet.stockQuantity).toBeInstanceOf(Decimal128);
+    expect(inventorySet.stockQuantity?.toString()).toBe("15.250");
+    expect(inventorySet.lowStockThreshold?.toString()).toBe("2.500");
+
+    await repo.updateAvailability(ASSIGNMENT_ID, "out_of_stock");
+    expect(mock.collection.findOneAndUpdate.mock.calls[2]?.[1].$set).toEqual({
+      availability: "out_of_stock",
+      updatedAt: expect.any(Date),
+    });
+
+    await repo.updateFeatured(ASSIGNMENT_ID, false);
+    expect(mock.collection.findOneAndUpdate.mock.calls[3]?.[1].$set).toEqual({
+      isFeatured: false,
+      updatedAt: expect.any(Date),
+    });
+  });
+
+  it("should support delete, existsByStoreAndProduct, countByProductId, and countByStoreId", async () => {
+    expect(await repo.delete("bad-id")).toBe(false);
+    expect(await repo.delete(ASSIGNMENT_ID)).toBe(true);
+    expect(mock.collection.deleteOne).toHaveBeenCalledWith({
+      _id: ASSIGNMENT_ID,
+    });
+
+    expect(await repo.existsByStoreAndProduct("bad", PRODUCT_ID)).toBe(false);
+    expect(await repo.existsByStoreAndProduct(STORE_ID, PRODUCT_ID)).toBe(true);
+    expect(mock.collection.countDocuments).toHaveBeenCalledWith(
+      { storeId: STORE_ID, productId: PRODUCT_ID },
+      { limit: 1 }
+    );
+
+    expect(await repo.countByProductId("bad")).toBe(0);
+    expect(await repo.countByProductId(PRODUCT_ID)).toBe(1);
+
+    expect(await repo.countByStoreId("bad")).toBe(0);
+    expect(await repo.countByStoreId(STORE_ID)).toBe(1);
+  });
+});
