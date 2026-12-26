@@ -148,8 +148,6 @@ describe("ProductService", () => {
             storeId: STORE_ID,
             productId: PRODUCT_ID,
             sellingPrice: "120.50",
-            stockQuantity: "10.000",
-            lowStockThreshold: "2.000",
             availability: "available",
             isFeatured: false,
             createdAt: NOW,
@@ -493,6 +491,19 @@ describe("ProductService", () => {
     expect(result.isFeatured).toBe(true);
   });
 
+
+  it("admin/manager store-product responses retain inventory and cost fields", async () => {
+    storeProductRepo.findByStoreAndProduct.mockResolvedValue(sampleAssignment);
+    const adminResult = await service.getStoreProduct(adminActor, STORE_ID, PRODUCT_ID);
+    expect(adminResult.costPrice).toBe("90.00");
+    expect(adminResult.stockQuantity).toBe("10.000");
+    expect(adminResult.lowStockThreshold).toBe("2.000");
+
+    const managerResult = await service.getStoreProducts(managerActor, { storeId: STORE_ID });
+    expect(managerResult.storeProducts[0].costPrice).toBe("90.00");
+    expect(managerResult.storeProducts[0].stockQuantity).toBe("10.000");
+    expect(managerResult.storeProducts[0].lowStockThreshold).toBe("2.000");
+  });
   it("rejects store product update for manager from another store (404 to avoid ID enumeration)", async () => {
     storeProductRepo.findById.mockResolvedValue({ ...sampleAssignment, storeId: STORE_ID });
     await expect(
@@ -535,7 +546,7 @@ describe("ProductService", () => {
     await expect(service.removeStoreProduct(adminActor, ASSIGNMENT_ID)).rejects.toMatchObject({ statusCode: 404 });
   });
 
-  it("returns customer store products without costPrice using repository aggregation", async () => {
+  it("returns customer store products without sensitive/internal fields using repository aggregation", async () => {
     storeProductRepo.findCustomerCatalogue.mockResolvedValue({
       storeProducts: [
         {
@@ -543,8 +554,6 @@ describe("ProductService", () => {
           storeId: STORE_ID,
           productId: PRODUCT_ID,
           sellingPrice: "120.50",
-          stockQuantity: "10.000",
-          lowStockThreshold: "2.000",
           availability: "available",
           isFeatured: true,
           createdAt: NOW,
@@ -566,7 +575,12 @@ describe("ProductService", () => {
     });
     expect(storeProductRepo.findAll).not.toHaveBeenCalled();
     expect(result.storeProducts).toHaveLength(1);
-    expect(result.storeProducts[0]).not.toHaveProperty("costPrice");
+    const item = result.storeProducts[0] as any;
+    expect(item).not.toHaveProperty("costPrice");
+    expect(item).not.toHaveProperty("stockQuantity");
+    expect(item).not.toHaveProperty("lowStockThreshold");
+    expect(item.sellingPrice).toBe("120.50");
+    expect(item.availability).toBe("available");
     expect(result.total).toBe(1);
   });
 
@@ -599,11 +613,14 @@ describe("ProductService", () => {
     });
   });
 
-  it("customer single product lookup hides costPrice and rejects unavailable/inactive", async () => {
+  it("customer single product lookup hides internal fields and rejects unavailable/inactive", async () => {
     storeProductRepo.findByStoreAndProduct.mockResolvedValue(sampleAssignment);
     const ok = await service.getStoreProductForCustomer(STORE_ID, PRODUCT_ID);
     expect(ok).not.toHaveProperty("costPrice");
+    expect(ok).not.toHaveProperty("stockQuantity");
+    expect(ok).not.toHaveProperty("lowStockThreshold");
     expect(ok.sellingPrice).toBe("120.50");
+    expect(ok.availability).toBe("available");
 
     storeProductRepo.findByStoreAndProduct.mockResolvedValue({ ...sampleAssignment, availability: "unavailable" });
     await expect(service.getStoreProductForCustomer(STORE_ID, PRODUCT_ID)).rejects.toMatchObject({ statusCode: 404 });
@@ -628,9 +645,29 @@ describe("ProductService", () => {
     expect(storeProductRepo.findCustomerCatalogue).not.toHaveBeenCalled();
   });
 
+  it("customer listing and single lookup serve active stores", async () => {
+    storeRepo.findById.mockResolvedValue(sampleStore);
+    storeProductRepo.findByStoreAndProduct.mockResolvedValue(sampleAssignment);
+
+    const list = await service.getStoreProductsForCustomer({ storeId: STORE_ID });
+    expect(storeRepo.findById).toHaveBeenCalledWith(STORE_ID);
+    expect(storeProductRepo.findCustomerCatalogue).toHaveBeenCalledWith({ storeId: STORE_ID });
+    expect(list.storeProducts).toHaveLength(1);
+    expect(list.storeProducts[0]).not.toHaveProperty("costPrice");
+
+    const single = await service.getStoreProductForCustomer(STORE_ID, PRODUCT_ID);
+    expect(single.sellingPrice).toBe("120.50");
+    expect(single).not.toHaveProperty("stockQuantity");
+  });
+
   it("customer single lookup excludes inactive/suspended stores (404)", async () => {
     storeRepo.findById.mockResolvedValue({ ...sampleStore, status: "inactive" });
     await expect(service.getStoreProductForCustomer(STORE_ID, PRODUCT_ID)).rejects.toMatchObject({ statusCode: 404 });
+
+    storeRepo.findById.mockResolvedValue({ ...sampleStore, status: "suspended" });
+    await expect(service.getStoreProductForCustomer(STORE_ID, PRODUCT_ID)).rejects.toMatchObject({ statusCode: 404 });
+
+    expect(storeProductRepo.findByStoreAndProduct).not.toHaveBeenCalled();
   });
 
   it("returns 404 (not 403) when store manager probes assignment from another store by id", async () => {
@@ -645,8 +682,8 @@ describe("ProductService", () => {
     storeProductRepo.findCustomerCatalogue
       .mockResolvedValueOnce({
         storeProducts: [
-          { _id: "507f1f77bcf86cd799439101", storeId: STORE_ID, productId: "507f1f77bcf86cd799439201", sellingPrice: "10.00", stockQuantity: "1.000", lowStockThreshold: "0.000", availability: "available", isFeatured: false, createdAt: NOW, updatedAt: NOW },
-          { _id: "507f1f77bcf86cd799439102", storeId: STORE_ID, productId: "507f1f77bcf86cd799439202", sellingPrice: "11.00", stockQuantity: "1.000", lowStockThreshold: "0.000", availability: "available", isFeatured: false, createdAt: NOW, updatedAt: NOW },
+          { _id: "507f1f77bcf86cd799439101", storeId: STORE_ID, productId: "507f1f77bcf86cd799439201", sellingPrice: "10.00", availability: "available", isFeatured: false, createdAt: NOW, updatedAt: NOW },
+          { _id: "507f1f77bcf86cd799439102", storeId: STORE_ID, productId: "507f1f77bcf86cd799439202", sellingPrice: "11.00", availability: "available", isFeatured: false, createdAt: NOW, updatedAt: NOW },
         ],
         total: 3,
         page: 1,
@@ -654,7 +691,7 @@ describe("ProductService", () => {
       })
       .mockResolvedValueOnce({
         storeProducts: [
-          { _id: "507f1f77bcf86cd799439103", storeId: STORE_ID, productId: "507f1f77bcf86cd799439203", sellingPrice: "12.00", stockQuantity: "1.000", lowStockThreshold: "0.000", availability: "available", isFeatured: false, createdAt: NOW, updatedAt: NOW },
+          { _id: "507f1f77bcf86cd799439103", storeId: STORE_ID, productId: "507f1f77bcf86cd799439203", sellingPrice: "12.00", availability: "available", isFeatured: false, createdAt: NOW, updatedAt: NOW },
         ],
         total: 3,
         page: 2,
@@ -671,7 +708,7 @@ describe("ProductService", () => {
     expect(page1.limit).toBe(2);
     expect(page1.page).toBe(1);
     expect(page1.storeProducts).toHaveLength(2); // full page
-    expect(page1.storeProducts.every((p) => !("costPrice" in p))).toBe(true);
+    expect(page1.storeProducts.every((p: any) => !("costPrice" in p) && !("stockQuantity" in p) && !("lowStockThreshold" in p))).toBe(true);
 
     expect(page2.total).toBe(3);
     expect(page2.page).toBe(2);

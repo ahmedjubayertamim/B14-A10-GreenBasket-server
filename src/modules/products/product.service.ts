@@ -115,8 +115,6 @@ const toPublicStoreProduct = (
   storeId: record.storeId,
   productId: record.productId,
   sellingPrice: record.sellingPrice,
-  stockQuantity: record.stockQuantity,
-  lowStockThreshold: record.lowStockThreshold,
   availability: record.availability,
   isFeatured: record.isFeatured,
   createdAt: record.createdAt,
@@ -493,6 +491,12 @@ export class ProductService {
     this.assertAdmin(actor);
     await this.getProductOrThrow(id);
 
+    // Safeguard against orphaning store-product assignments. This check and
+    // the delete below are separate operations because the MongoDB connection
+    // is not configured for multi-document transactions (replica set), so a
+    // concurrent assignProductToStore between these calls can still leave an
+    // orphan assignment. Archiving is the integrity-safe way to retire a
+    // product and keeps existing assignments valid.
     const assignments = await this.storeProductRepository.countByProductId(id);
     if (assignments > 0) {
       throw createServiceError(
@@ -750,8 +754,6 @@ export class ProductService {
     return { message: "Store product assignment removed successfully" };
   }
   // ── Customer-facing (safe) queries ───────────────────────────────────────
-
-  // -- Customer-facing (safe) queries ---------------------------------------
 
   async getStoreProductsForCustomer(
     query: CustomerStoreProductQuery

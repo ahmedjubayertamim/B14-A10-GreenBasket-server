@@ -21,7 +21,7 @@ export const notFound = (
 
 export const globalErrorHandler = (
   error: unknown,
-  _req: Request,
+  req: Request,
   res: Response,
   next: NextFunction
 ): void => {
@@ -51,20 +51,42 @@ export const globalErrorHandler = (
     statusCode?: number;
     code?: number;
     keyPattern?: Record<string, unknown>;
+    keyValue?: Record<string, unknown>;
   };
 
   // MongoDB duplicate-key error
   if (err?.code === 11000) {
-    const duplicateField = Object.keys(
-      err.keyPattern ?? {}
-    )[0];
+    const duplicateFields = Object.keys(err.keyPattern ?? err.keyValue ?? {});
+    const duplicateField = duplicateFields[0];
+    const requestPath = req?.originalUrl ?? req?.url ?? "";
+
+    // Keep the established store-specific message for store routes (and
+    // middleware unit calls without a request path), while using accurate
+    // product/store-product messages on product API routes.
+    let message = "A record with this unique value already exists.";
+
+    if (duplicateField === "slug") {
+      if (!requestPath || requestPath.startsWith("/api/stores")) {
+        message = "A store with this slug already exists.";
+      } else if (requestPath.startsWith("/api/products")) {
+        message = "A product with this slug already exists.";
+      }
+    } else if (
+      duplicateField === "sku" &&
+      requestPath.startsWith("/api/products")
+    ) {
+      message = "A product with this SKU already exists.";
+    } else if (
+      duplicateFields.includes("storeId") &&
+      duplicateFields.includes("productId") &&
+      requestPath.startsWith("/api/store-products")
+    ) {
+      message = "This product is already assigned to the store.";
+    }
 
     res.status(409).json({
       success: false,
-      message:
-        duplicateField === "slug"
-          ? "A store with this slug already exists."
-          : "A record with this unique value already exists.",
+      message,
     });
 
     return;

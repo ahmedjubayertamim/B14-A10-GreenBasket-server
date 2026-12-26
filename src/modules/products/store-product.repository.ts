@@ -42,14 +42,12 @@ export interface StoreProductRecordListResult {
   limit: number;
 }
 
-/** Customer-safe store product record (no costPrice). */
+/** Customer-safe store product record (no cost/inventory internals). */
 export interface PublicStoreProductRecord {
   _id: string;
   storeId: string;
   productId: string;
   sellingPrice: string;
-  stockQuantity: string;
-  lowStockThreshold: string;
   availability: ProductAvailability;
   isFeatured: boolean;
   createdAt: Date;
@@ -293,8 +291,6 @@ export class StoreProductRepository {
                 storeId: 1,
                 productId: 1,
                 sellingPrice: 1,
-                stockQuantity: 1,
-                lowStockThreshold: 1,
                 availability: 1,
                 isFeatured: 1,
                 createdAt: 1,
@@ -321,8 +317,6 @@ export class StoreProductRepository {
         storeId: doc.storeId,
         productId: doc.productId,
         sellingPrice: toDecimalString(doc.sellingPrice),
-        stockQuantity: toDecimalString(doc.stockQuantity),
-        lowStockThreshold: toDecimalString(doc.lowStockThreshold),
         availability: doc.availability,
         isFeatured: doc.isFeatured,
         createdAt: doc.createdAt,

@@ -239,16 +239,24 @@ describe("StoreProductRepository", () => {
     const facet = pipeline[5].$facet;
     expect(facet.items[0]).toEqual({ $skip: 5 });
     expect(facet.items[1]).toEqual({ $limit: 5 });
-    // projection must not include costPrice
+    // projection must not include internal/cost-inventory fields
     expect(facet.items[2].$project.costPrice).toBeUndefined();
+    expect(facet.items[2].$project.stockQuantity).toBeUndefined();
+    expect(facet.items[2].$project.lowStockThreshold).toBeUndefined();
     expect(facet.items[2].$project.sellingPrice).toBe(1);
+    expect(facet.items[2].$project.availability).toBe(1);
+    expect(facet.items[2].$project.isFeatured).toBe(1);
 
     expect(result.total).toBe(1);
     expect(result.page).toBe(2);
     expect(result.limit).toBe(5);
-    expect(result.storeProducts[0]).not.toHaveProperty("costPrice");
-    expect(result.storeProducts[0].sellingPrice).toBe("120.50");
-    expect(result.storeProducts[0].stockQuantity).toBe("42.500");
+    const item = result.storeProducts[0] as any;
+    expect(item).not.toHaveProperty("costPrice");
+    expect(item).not.toHaveProperty("stockQuantity");
+    expect(item).not.toHaveProperty("lowStockThreshold");
+    expect(item.sellingPrice).toBe("120.50");
+    expect(item.availability).toBe("available");
+    expect(item.isFeatured).toBe(true);
   });
 
   it("findCustomerCatalogue returns empty result for invalid IDs without querying", async () => {
@@ -307,6 +315,13 @@ describe("StoreProductRepository", () => {
       isFeatured: false,
       updatedAt: expect.any(Date),
     });
+  });
+
+  it("management read keeps cost/inventory fields (admin/store-manager use case)", async () => {
+    const result = await repo.findById(ASSIGNMENT_ID);
+    expect(result?.costPrice).toBe("95.25");
+    expect(result?.stockQuantity).toBe("42.500");
+    expect(result?.lowStockThreshold).toBe("5.000");
   });
 
   it("should support delete, existsByStoreAndProduct, countByProductId, and countByStoreId", async () => {
