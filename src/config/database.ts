@@ -5,7 +5,7 @@ import { env } from "./env.js";
 let client: MongoClient | null = null;
 let database: Db | null = null;
 
-const initializeIndexes = async (db: Db): Promise<void> => {
+export const initializeIndexes = async (db: Db): Promise<void> => {
   // Stores: prevent duplicate slugs
   await db.collection("stores").createIndex(
     { slug: 1 },
@@ -36,6 +36,83 @@ const initializeIndexes = async (db: Db): Promise<void> => {
     { role: 1, createdAt: -1 },
     {
       name: "user_role_createdAt_idx",
+    }
+  );
+
+  // Products: prevent duplicate slugs and SKUs
+  await db.collection("products").createIndex(
+    { slug: 1 },
+    {
+      unique: true,
+      name: "unique_product_slug",
+    }
+  );
+
+  await db.collection("products").createIndex(
+    { sku: 1 },
+    {
+      unique: true,
+      name: "unique_product_sku",
+    }
+  );
+
+  // Products: optimize category/status filtering and newest-first listings
+  await db.collection("products").createIndex(
+    { categoryId: 1, status: 1 },
+    {
+      name: "product_category_status_idx",
+    }
+  );
+
+  await db.collection("products").createIndex(
+    { status: 1, createdAt: -1 },
+    {
+      name: "product_status_createdAt_idx",
+    }
+  );
+
+  // Store Products: enforce one assignment per store + product pair
+  await db.collection("store_products").createIndex(
+    { storeId: 1, productId: 1 },
+    {
+      unique: true,
+      name: "unique_store_product",
+    }
+  );
+
+  // Store Products: optimize store-scoped filtering, pricing, and listing
+  await db.collection("store_products").createIndex(
+    { storeId: 1, availability: 1 },
+    {
+      name: "store_product_store_availability_idx",
+    }
+  );
+
+  await db.collection("store_products").createIndex(
+    { storeId: 1, isFeatured: 1 },
+    {
+      name: "store_product_store_featured_idx",
+    }
+  );
+
+  await db.collection("store_products").createIndex(
+    { productId: 1 },
+    {
+      name: "store_product_productId_idx",
+    }
+  );
+
+  await db.collection("store_products").createIndex(
+    { storeId: 1, sellingPrice: 1 },
+    {
+      name: "store_product_store_sellingPrice_idx",
+    }
+  );
+
+  await db.collection("store_products").createIndex(
+    { storeId: 1, createdAt: -1 },
+    {
+      name: "store_product_store_createdAt_idx",
     }
   );
 
