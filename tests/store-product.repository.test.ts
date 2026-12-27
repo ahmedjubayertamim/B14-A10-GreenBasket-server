@@ -234,9 +234,12 @@ describe("StoreProductRepository", () => {
     expect(pipeline[1]).toEqual({ $lookup: { from: "products", localField: "productId", foreignField: "_id", as: "product" } });
     expect(pipeline[2]).toEqual({ $unwind: "$product" });
     expect(pipeline[3]).toEqual({ $match: { "product.status": "active" } });
-    expect(pipeline[4]).toEqual({ $sort: { createdAt: -1 } });
+    expect(pipeline[4]).toEqual({ $lookup: { from: "categories", localField: "product.categoryId", foreignField: "_id", as: "category" } });
+    expect(pipeline[5]).toEqual({ $unwind: "$category" });
+    expect(pipeline[6]).toEqual({ $match: { "category.status": "active" } });
+    expect(pipeline[7]).toEqual({ $sort: { createdAt: -1 } });
 
-    const facet = pipeline[5].$facet;
+    const facet = pipeline[8].$facet;
     expect(facet.items[0]).toEqual({ $skip: 5 });
     expect(facet.items[1]).toEqual({ $limit: 5 });
     // projection must not include internal/cost-inventory fields
@@ -257,6 +260,49 @@ describe("StoreProductRepository", () => {
     expect(item.sellingPrice).toBe("120.50");
     expect(item.availability).toBe("available");
     expect(item.isFeatured).toBe(true);
+  });
+
+  it("findCustomerCatalogue excludes products in inactive or missing categories before pagination/count", async () => {
+    mock.cursor.aggregateToArray.mockResolvedValue([
+      { items: [], totalCount: [] },
+    ]);
+
+    const result = await repo.findCustomerCatalogue({
+      storeId: STORE_ID,
+      page: 1,
+      limit: 5,
+    });
+
+    const pipeline = mock.collection.aggregate.mock.calls[0][0] as any[];
+    const categoryLookupIndex = pipeline.findIndex(
+      (stage) => stage.$lookup?.from === "categories"
+    );
+    const categoryStatusIndex = pipeline.findIndex(
+      (stage) => stage.$match?.["category.status"] === "active"
+    );
+    const sortIndex = pipeline.findIndex((stage) => stage.$sort);
+    const facetIndex = pipeline.findIndex((stage) => stage.$facet);
+
+    expect(categoryLookupIndex).toBeGreaterThan(-1);
+    expect(pipeline[categoryLookupIndex]).toEqual({
+      $lookup: {
+        from: "categories",
+        localField: "product.categoryId",
+        foreignField: "_id",
+        as: "category",
+      },
+    });
+    expect(pipeline[categoryLookupIndex + 1]).toEqual({ $unwind: "$category" });
+    expect(categoryStatusIndex).toBe(categoryLookupIndex + 2);
+    expect(sortIndex).toBeGreaterThan(categoryStatusIndex);
+    expect(facetIndex).toBeGreaterThan(sortIndex);
+    expect(facetIndex - sortIndex).toBe(1);
+
+    expect(result).toEqual({ storeProducts: [], total: 0, page: 1, limit: 5 });
+    // Customer catalogue filtering is read-only; no product or category records are mutated.
+    expect(mock.collection.updateOne).toBeUndefined();
+    expect(mock.collection.updateMany).toBeUndefined();
+    expect(mock.collection.deleteOne).not.toHaveBeenCalled();
   });
 
   it("findCustomerCatalogue returns empty result for invalid IDs without querying", async () => {

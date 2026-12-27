@@ -1,7 +1,7 @@
 ﻿import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-import * as database from "../src/config/database.js";
 import { ProductService } from "../src/modules/products/product.service.js";
+import { CategoryRepository } from "../src/modules/categories/category.repository.js";
 import { ProductRepository } from "../src/modules/products/product.repository.js";
 import { StoreProductRepository } from "../src/modules/products/store-product.repository.js";
 import { StoreRepository } from "../src/modules/stores/store.repository.js";
@@ -109,7 +109,11 @@ describe("ProductService", () => {
     countByProductId: ReturnType<typeof vi.fn>;
   };
   let storeRepo: { findById: ReturnType<typeof vi.fn> };
-  let categoriesFindOne: ReturnType<typeof vi.fn>;
+  let categoryRepo: { findById: ReturnType<typeof vi.fn> };
+  let guardRepo: {
+    acquire: ReturnType<typeof vi.fn>;
+    release: ReturnType<typeof vi.fn>;
+  };
   let service: ProductService;
 
   beforeEach(() => {
@@ -129,6 +133,7 @@ describe("ProductService", () => {
       delete: vi.fn().mockResolvedValue(true),
       existsBySlug: vi.fn().mockResolvedValue(false),
       existsBySku: vi.fn().mockResolvedValue(false),
+      countByCategoryId: vi.fn().mockResolvedValue(0),
     };
 
     storeProductRepo = {
@@ -172,18 +177,36 @@ describe("ProductService", () => {
       findById: vi.fn().mockResolvedValue(sampleStore),
     };
 
-    categoriesFindOne = vi.fn().mockResolvedValue({ _id: CATEGORY_ID, name: "Fruit" });
-    vi.spyOn(database, "getDatabase").mockReturnValue({
-      collection: vi.fn().mockImplementation((name: string) => {
-        if (name === "categories") return { findOne: categoriesFindOne };
-        throw new Error(`Unexpected collection: ${name}`);
+    categoryRepo = {
+      findById: vi.fn().mockResolvedValue({
+        _id: CATEGORY_ID,
+        name: "Fruit",
+        slug: "fruit",
+        status: "active",
       }),
-    } as never);
+    };
+
+    guardRepo = {
+      acquire: vi.fn().mockResolvedValue({
+        _id: CATEGORY_ID,
+        refCount: 1,
+        state: "active",
+        updatedAt: NOW,
+      }),
+      release: vi.fn().mockResolvedValue({
+        _id: CATEGORY_ID,
+        refCount: 0,
+        state: "active",
+        updatedAt: NOW,
+      }),
+    };
 
     service = new ProductService(
       productRepo as unknown as ProductRepository,
+      categoryRepo as unknown as CategoryRepository,
       storeProductRepo as unknown as StoreProductRepository,
-      storeRepo as unknown as StoreRepository
+      storeRepo as unknown as StoreRepository,
+      guardRepo as never
     );
   });
 
@@ -202,7 +225,7 @@ describe("ProductService", () => {
   it("creates a product (admin) when category exists and slug/sku are unique", async () => {
     const result = await service.createProduct(adminActor, createInput);
 
-    expect(categoriesFindOne).toHaveBeenCalledWith({ _id: CATEGORY_ID });
+    expect(categoryRepo.findById).toHaveBeenCalledWith(CATEGORY_ID);
     expect(productRepo.findBySlug).toHaveBeenCalledWith("fresh-apples");
     expect(productRepo.findBySku).toHaveBeenCalledWith("APP-001");
     expect(productRepo.create).toHaveBeenCalledWith(createInput);
@@ -237,12 +260,63 @@ describe("ProductService", () => {
   });
 
   it("rejects missing category with 404", async () => {
-    categoriesFindOne.mockResolvedValue(null);
+    categoryRepo.findById.mockResolvedValue(null);
 
     await expect(service.createProduct(adminActor, createInput)).rejects.toMatchObject({
       statusCode: 404,
       message: "Category not found",
     });
+  });
+
+  it("rejects creating a product with an inactive category", async () => {
+    categoryRepo.findById.mockResolvedValue({
+      _id: CATEGORY_ID,
+      name: "Fruit",
+      slug: "fruit",
+      status: "inactive",
+    });
+
+    await expect(service.createProduct(adminActor, createInput)).rejects.toMatchObject({
+      statusCode: 400,
+      message: "Only active categories can be assigned to products",
+    });
+    expect(productRepo.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects changing a product's categoryId to an inactive category", async () => {
+    categoryRepo.findById.mockResolvedValue({
+      _id: CATEGORY_ID,
+      name: "Fruit",
+      slug: "fruit",
+      status: "inactive",
+    });
+
+    await expect(
+      service.updateProduct(adminActor, PRODUCT_ID, { categoryId: CATEGORY_ID })
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: "Only active categories can be assigned to products",
+    });
+    expect(productRepo.update).not.toHaveBeenCalled();
+  });
+
+  it("allows updating unrelated fields while existing category is inactive", async () => {
+    categoryRepo.findById.mockResolvedValue({
+      _id: CATEGORY_ID,
+      name: "Fruit",
+      slug: "fruit",
+      status: "inactive",
+    });
+
+    const result = await service.updateProduct(adminActor, PRODUCT_ID, {
+      name: "Renamed Apples",
+    });
+
+    expect(categoryRepo.findById).not.toHaveBeenCalled();
+    expect(productRepo.update).toHaveBeenCalledWith(PRODUCT_ID, {
+      name: "Renamed Apples",
+    });
+    expect(result.name).toBe("Updated");
   });
 
   it("maps Mongo duplicate key slug error on create to 409", async () => {
@@ -285,13 +359,17 @@ describe("ProductService", () => {
       categoryId: CATEGORY_ID,
     });
 
-    expect(categoriesFindOne).toHaveBeenCalled();
-    expect(productRepo.update).toHaveBeenCalledWith(PRODUCT_ID, {
-      name: "Updated",
-      slug: "fresh-apples",
-      sku: "APP-001",
-      categoryId: CATEGORY_ID,
-    });
+    expect(categoryRepo.findById).toHaveBeenCalledWith(CATEGORY_ID);
+    expect(productRepo.update).toHaveBeenCalledWith(
+      PRODUCT_ID,
+      {
+        name: "Updated",
+        slug: "fresh-apples",
+        sku: "APP-001",
+        categoryId: CATEGORY_ID,
+      },
+      { expectedCategoryId: CATEGORY_ID }
+    );
     expect(result.name).toBe("Updated");
   });
 
@@ -320,12 +398,216 @@ describe("ProductService", () => {
     expect(productRepo.delete).not.toHaveBeenCalled();
   });
 
-  it("hard deletes a product when no assignments exist", async () => {
+  it("hard deletes a product when no assignments exist and releases its category reference", async () => {
     const result = await service.deleteProduct(adminActor, PRODUCT_ID);
 
     expect(storeProductRepo.countByProductId).toHaveBeenCalledWith(PRODUCT_ID);
-    expect(productRepo.delete).toHaveBeenCalledWith(PRODUCT_ID);
+    expect(productRepo.delete).toHaveBeenCalledWith(PRODUCT_ID, {
+      expectedCategoryId: CATEGORY_ID,
+    });
+    expect(guardRepo.release).toHaveBeenCalledWith(CATEGORY_ID);
     expect(result).toEqual({ message: "Product deleted successfully" });
+  });
+
+  it("does not release a category reference when product delete fails or is blocked", async () => {
+    storeProductRepo.countByProductId.mockResolvedValue(1);
+    await expect(service.deleteProduct(adminActor, PRODUCT_ID)).rejects.toMatchObject({ statusCode: 409 });
+    expect(guardRepo.release).not.toHaveBeenCalled();
+
+    storeProductRepo.countByProductId.mockResolvedValue(0);
+    productRepo.findById
+      .mockResolvedValueOnce(sampleProduct)
+      .mockResolvedValueOnce(null);
+    productRepo.delete.mockResolvedValue(false);
+    await expect(service.deleteProduct(adminActor, PRODUCT_ID)).rejects.toMatchObject({ statusCode: 404 });
+    expect(guardRepo.release).not.toHaveBeenCalled();
+  });
+
+  it("acquires the category guard before creating a product and rolls it back on failure", async () => {
+    productRepo.create.mockRejectedValue(new Error("write failed"));
+
+    await expect(service.createProduct(adminActor, createInput)).rejects.toThrow("write failed");
+    expect(guardRepo.acquire).toHaveBeenCalledWith(CATEGORY_ID);
+    expect(guardRepo.release).toHaveBeenCalledWith(CATEGORY_ID);
+    expect(guardRepo.acquire.mock.invocationCallOrder[0]).toBeLessThan(
+      productRepo.create.mock.invocationCallOrder[0]
+    );
+  });
+
+  it("fails closed on product creation when the category guard is missing or fenced off", async () => {
+    const { CategoryGuardError } = await import("../src/modules/categories/category-guard.types.js");
+    guardRepo.acquire.mockRejectedValueOnce(
+      new CategoryGuardError({
+        code: "GUARD_MISSING",
+        statusCode: 503,
+        message: "Category reference state is unavailable; retry later",
+      })
+    );
+
+    await expect(service.createProduct(adminActor, createInput)).rejects.toMatchObject({
+      statusCode: 503,
+      code: "GUARD_MISSING",
+    });
+    expect(productRepo.create).not.toHaveBeenCalled();
+    expect(guardRepo.release).not.toHaveBeenCalled();
+
+    guardRepo.acquire.mockRejectedValueOnce(
+      new CategoryGuardError({
+        code: "GUARD_DELETING",
+        statusCode: 409,
+        message: "Category reference state is changing; retry later",
+      })
+    );
+    await expect(service.createProduct(adminActor, createInput)).rejects.toMatchObject({
+      statusCode: 409,
+      code: "GUARD_DELETING",
+    });
+    expect(productRepo.create).not.toHaveBeenCalled();
+  });
+
+  it("acquires the new category reference before releasing the old one on reassignment", async () => {
+    const OTHER_CATEGORY_ID = "507f1f77bcf86cd799439099";
+    categoryRepo.findById.mockImplementation(async (id: string) => ({
+      _id: id,
+      name: "Category",
+      slug: "category",
+      status: "active",
+    }));
+    productRepo.findById.mockResolvedValue({
+      ...sampleProduct,
+      categoryId: CATEGORY_ID,
+    });
+    productRepo.update.mockResolvedValue({
+      ...sampleProduct,
+      categoryId: OTHER_CATEGORY_ID,
+    });
+
+    await service.updateProduct(adminActor, PRODUCT_ID, {
+      categoryId: OTHER_CATEGORY_ID,
+    });
+
+    expect(guardRepo.acquire).toHaveBeenCalledWith(OTHER_CATEGORY_ID);
+    expect(guardRepo.release).toHaveBeenCalledWith(CATEGORY_ID);
+    expect(guardRepo.release).not.toHaveBeenCalledWith(OTHER_CATEGORY_ID);
+    expect(guardRepo.acquire.mock.invocationCallOrder[0]).toBeLessThan(
+      productRepo.update.mock.invocationCallOrder[0]
+    );
+    expect(productRepo.update.mock.invocationCallOrder[0]).toBeLessThan(
+      guardRepo.release.mock.invocationCallOrder[0]
+    );
+  });
+
+  it("releases the newly acquired guard when reassignment fails", async () => {
+    const OTHER_CATEGORY_ID = "507f1f77bcf86cd799439099";
+    categoryRepo.findById.mockImplementation(async (id: string) => ({
+      _id: id,
+      name: "Category",
+      slug: "category",
+      status: "active",
+    }));
+    productRepo.update.mockRejectedValue(new Error("update failed"));
+
+    await expect(
+      service.updateProduct(adminActor, PRODUCT_ID, {
+        categoryId: OTHER_CATEGORY_ID,
+      })
+    ).rejects.toThrow("update failed");
+
+    expect(guardRepo.acquire).toHaveBeenCalledWith(OTHER_CATEGORY_ID);
+    expect(guardRepo.release).toHaveBeenCalledWith(OTHER_CATEGORY_ID);
+    expect(guardRepo.release).not.toHaveBeenCalledWith(CATEGORY_ID);
+  });
+
+  it("keeps the same-category update guarded with a net-zero reference", async () => {
+    await service.updateProduct(adminActor, PRODUCT_ID, {
+      categoryId: CATEGORY_ID,
+      name: "Renamed",
+    });
+
+    expect(guardRepo.acquire).toHaveBeenCalledWith(CATEGORY_ID);
+    expect(guardRepo.release).toHaveBeenCalledWith(CATEGORY_ID);
+  });
+
+  it("rolls back newly acquired reference and returns 409 when conditional update fails due to concurrent change", async () => {
+    const OTHER_CATEGORY_ID = "507f1f77bcf86cd799439099";
+    categoryRepo.findById.mockImplementation(async (id: string) => ({
+      _id: id,
+      name: "Category",
+      slug: "category",
+      status: "active",
+    }));
+    productRepo.findById
+      .mockResolvedValueOnce({ ...sampleProduct, categoryId: CATEGORY_ID })
+      .mockResolvedValueOnce({ ...sampleProduct, categoryId: "507f1f77bcf86cd799439088" });
+    productRepo.update.mockResolvedValueOnce(null);
+
+    await expect(
+      service.updateProduct(adminActor, PRODUCT_ID, {
+        categoryId: OTHER_CATEGORY_ID,
+      })
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: "Product was modified concurrently; retry the request",
+    });
+
+    expect(productRepo.update).toHaveBeenCalledWith(
+      PRODUCT_ID,
+      { categoryId: OTHER_CATEGORY_ID },
+      { expectedCategoryId: CATEGORY_ID }
+    );
+    expect(guardRepo.acquire).toHaveBeenCalledWith(OTHER_CATEGORY_ID);
+    expect(guardRepo.release).toHaveBeenCalledWith(OTHER_CATEGORY_ID);
+    expect(guardRepo.release).not.toHaveBeenCalledWith(CATEGORY_ID);
+  });
+
+  it("rolls back newly acquired reference and returns 404 when product is concurrently deleted during update", async () => {
+    const OTHER_CATEGORY_ID = "507f1f77bcf86cd799439099";
+    categoryRepo.findById.mockImplementation(async (id: string) => ({
+      _id: id,
+      name: "Category",
+      slug: "category",
+      status: "active",
+    }));
+    productRepo.findById
+      .mockResolvedValueOnce({ ...sampleProduct, categoryId: CATEGORY_ID })
+      .mockResolvedValueOnce(null);
+    productRepo.update.mockResolvedValueOnce(null);
+
+    await expect(
+      service.updateProduct(adminActor, PRODUCT_ID, {
+        categoryId: OTHER_CATEGORY_ID,
+      })
+    ).rejects.toMatchObject({
+      statusCode: 404,
+      message: "Product not found",
+    });
+
+    expect(guardRepo.release).toHaveBeenCalledWith(OTHER_CATEGORY_ID);
+    expect(guardRepo.release).not.toHaveBeenCalledWith(CATEGORY_ID);
+  });
+
+  it("does not release category reference when conditional delete fails (404 or 409)", async () => {
+    productRepo.findById
+      .mockResolvedValueOnce({ ...sampleProduct, categoryId: CATEGORY_ID })
+      .mockResolvedValueOnce(null);
+    productRepo.delete.mockResolvedValueOnce(false);
+
+    await expect(service.deleteProduct(adminActor, PRODUCT_ID)).rejects.toMatchObject({
+      statusCode: 404,
+      message: "Product not found",
+    });
+    expect(guardRepo.release).not.toHaveBeenCalled();
+
+    productRepo.findById
+      .mockResolvedValueOnce({ ...sampleProduct, categoryId: CATEGORY_ID })
+      .mockResolvedValueOnce({ ...sampleProduct, categoryId: "507f1f77bcf86cd799439088" });
+    productRepo.delete.mockResolvedValueOnce(false);
+
+    await expect(service.deleteProduct(adminActor, PRODUCT_ID)).rejects.toMatchObject({
+      statusCode: 409,
+      message: "Product was modified concurrently; retry the request",
+    });
+    expect(guardRepo.release).not.toHaveBeenCalled();
   });
   // ── Store product assignment & management ────────────────────────────────
 
@@ -627,6 +909,31 @@ describe("ProductService", () => {
 
     productRepo.findById.mockResolvedValue(archivedProduct);
     await expect(service.getStoreProductForCustomer(STORE_ID, PRODUCT_ID)).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it("customer single product lookup hides products with inactive or missing categories (404) without mutating records", async () => {
+    storeProductRepo.findByStoreAndProduct.mockResolvedValue(sampleAssignment);
+    categoryRepo.findById.mockResolvedValue({
+      _id: CATEGORY_ID,
+      name: "Fruit",
+      slug: "fruit",
+      status: "inactive",
+    });
+
+    await expect(service.getStoreProductForCustomer(STORE_ID, PRODUCT_ID)).rejects.toMatchObject({
+      statusCode: 404,
+      message: "Product is not available in this store",
+    });
+    expect(categoryRepo.findById).toHaveBeenCalledWith(CATEGORY_ID);
+    expect(storeProductRepo.findByStoreAndProduct).not.toHaveBeenCalled();
+
+    categoryRepo.findById.mockResolvedValue(null);
+    await expect(service.getStoreProductForCustomer(STORE_ID, PRODUCT_ID)).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    expect(productRepo.update).not.toHaveBeenCalled();
+    expect(productRepo.archive).not.toHaveBeenCalled();
+    expect(productRepo.delete).not.toHaveBeenCalled();
   });
 
   it("customer listing rejects missing/invalid storeId", async () => {

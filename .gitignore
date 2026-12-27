@@ -11,6 +11,7 @@ dist/
 
 # Testing
 coverage/
+.vitest/
 
 # Deployment
 .vercel/
@@ -23,3 +24,4 @@ npm-debug.log*
 .vscode/
 .DS_Store
 Thumbs.db
+.aider*

@@ -228,6 +228,36 @@ describe("ProductRepository", () => {
     );
   });
 
+  it("supports expectedCategoryId conditional update and delete", async () => {
+    mock.collection.findOneAndUpdate.mockResolvedValueOnce(null);
+    const updated = await repo.update(
+      PRODUCT_ID,
+      { categoryId: "507f1f77bcf86cd799439099" },
+      { expectedCategoryId: CATEGORY_ID }
+    );
+    expect(updated).toBeNull();
+    expect(mock.collection.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: PRODUCT_ID, categoryId: CATEGORY_ID },
+      {
+        $set: {
+          categoryId: "507f1f77bcf86cd799439099",
+          updatedAt: expect.any(Date),
+        },
+      },
+      { returnDocument: "after" }
+    );
+
+    mock.collection.deleteOne.mockResolvedValueOnce({ deletedCount: 0 });
+    const deleted = await repo.delete(PRODUCT_ID, {
+      expectedCategoryId: CATEGORY_ID,
+    });
+    expect(deleted).toBe(false);
+    expect(mock.collection.deleteOne).toHaveBeenCalledWith({
+      _id: PRODUCT_ID,
+      categoryId: CATEGORY_ID,
+    });
+  });
+
   it("should register required idempotent indexes for products and store_products", async () => {
     const calls: Array<{
       collection: string;

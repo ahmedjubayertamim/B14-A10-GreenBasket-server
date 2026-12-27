@@ -28,6 +28,10 @@ export interface ProductListResult {
   limit: number;
 }
 
+export interface ProductConditionalWriteOptions {
+  expectedCategoryId?: string;
+}
+
 export class ProductRepository {
   async create(data: CreateProductInput): Promise<Product> {
     const now = new Date();
@@ -140,7 +144,8 @@ export class ProductRepository {
 
   async update(
     id: string,
-    data: UpdateProductInput
+    data: UpdateProductInput,
+    options?: ProductConditionalWriteOptions
   ): Promise<Product | null> {
     if (!isValidObjectId(id)) {
       return null;
@@ -160,8 +165,13 @@ export class ProductRepository {
       updatedAt: new Date(),
     };
 
+    const filter: Filter<Product> = { _id: id };
+    if (options?.expectedCategoryId !== undefined) {
+      filter.categoryId = options.expectedCategoryId;
+    }
+
     return getCollection().findOneAndUpdate(
-      { _id: id } as Filter<Product>,
+      filter,
       { $set: updates },
       { returnDocument: "after" }
     );
@@ -171,14 +181,20 @@ export class ProductRepository {
     return this.update(id, { status: "archived" });
   }
 
-  async delete(id: string): Promise<boolean> {
+  async delete(
+    id: string,
+    options?: ProductConditionalWriteOptions
+  ): Promise<boolean> {
     if (!isValidObjectId(id)) {
       return false;
     }
 
-    const result = await getCollection().deleteOne({
-      _id: id,
-    } as Filter<Product>);
+    const filter: Filter<Product> = { _id: id };
+    if (options?.expectedCategoryId !== undefined) {
+      filter.categoryId = options.expectedCategoryId;
+    }
+
+    const result = await getCollection().deleteOne(filter);
 
     return result.deletedCount === 1;
   }
@@ -201,6 +217,16 @@ export class ProductRepository {
     }
 
     return (await getCollection().countDocuments(filter, { limit: 1 })) > 0;
+  }
+
+  async countByCategoryId(categoryId: string): Promise<number> {
+    if (!isValidObjectId(categoryId)) {
+      return 0;
+    }
+
+    return getCollection().countDocuments({
+      categoryId,
+    } as Filter<Product>);
   }
 }
 

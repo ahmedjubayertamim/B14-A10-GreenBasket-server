@@ -1,5 +1,14 @@
-﻿import { getDatabase } from "../../config/database.js";
+﻿import { runExclusive } from "../../utils/keyed-lock.js";
 import { isValidObjectId } from "../../utils/object-id.js";
+
+import {
+  CategoryRepository,
+  categoryRepository as defaultCategoryRepository,
+} from "../categories/category.repository.js";
+import {
+  CategoryGuardRepository,
+  categoryGuardRepository as defaultCategoryGuardRepository,
+} from "../categories/category-guard.repository.js";
 
 import {
   StoreRepository,
@@ -135,7 +144,12 @@ export class ProductService {
       | "delete"
       | "existsBySlug"
       | "existsBySku"
+      | "countByCategoryId"
     > = defaultProductRepository,
+    private readonly categoryRepository: Pick<
+      CategoryRepository,
+      "findById"
+    > = defaultCategoryRepository,
     private readonly storeProductRepository: Pick<
       StoreProductRepository,
       | "create"
@@ -155,7 +169,11 @@ export class ProductService {
     private readonly storeRepository: Pick<
       StoreRepository,
       "findById"
-    > = defaultStoreRepository
+    > = defaultStoreRepository,
+    private readonly categoryGuardRepository: Pick<
+      CategoryGuardRepository,
+      "acquire" | "release"
+    > = defaultCategoryGuardRepository
   ) {}
 
   private assertAdmin(actor: ProductActor): void {
@@ -249,16 +267,34 @@ export class ProductService {
     );
   }
 
-  private async assertCategoryExists(categoryId: string): Promise<void> {
+  private async assertAssignableCategory(categoryId: string): Promise<void> {
     assertValidObjectId(categoryId, "categoryId");
 
-    const db = getDatabase();
-    const category = await db.collection("categories").findOne({
-      _id: categoryId as never,
-    });
-
+    const category = await this.categoryRepository.findById(categoryId);
     if (!category) {
       throw createServiceError("Category not found", 404);
+    }
+
+    if (category.status !== "active") {
+      throw createServiceError(
+        "Only active categories can be assigned to products",
+        400
+      );
+    }
+  }
+
+  /**
+   * Releases a guard reference without masking the original operation error.
+   * A failed release leaves drift that reconciliation repairs (fail-closed).
+   */
+  private async releaseGuardSafely(categoryId: string): Promise<void> {
+    try {
+      await this.categoryGuardRepository.release(categoryId);
+    } catch (error) {
+      console.error(
+        `Failed to release category reference guard for ${categoryId}`,
+        error
+      );
     }
   }
 
@@ -353,24 +389,36 @@ export class ProductService {
     data: CreateProductInput
   ): Promise<Product> {
     this.assertAdmin(actor);
+    assertValidObjectId(data.categoryId, "categoryId");
 
-    await this.assertCategoryExists(data.categoryId);
+    // Acquire the atomic cross-process reference before reading/writing;
+    // any failure path releases it so no reference count is leaked.
+    return runExclusive(data.categoryId, async () => {
+      await this.categoryGuardRepository.acquire(data.categoryId);
 
-    const existingSlug = await this.productRepository.findBySlug(data.slug);
-    if (existingSlug) {
-      throw createServiceError("A product with this slug already exists", 409);
-    }
+      try {
+        await this.assertAssignableCategory(data.categoryId);
 
-    const existingSku = await this.productRepository.findBySku(data.sku);
-    if (existingSku) {
-      throw createServiceError("A product with this SKU already exists", 409);
-    }
+        const existingSlug = await this.productRepository.findBySlug(data.slug);
+        if (existingSlug) {
+          throw createServiceError("A product with this slug already exists", 409);
+        }
 
-    try {
-      return await this.productRepository.create(data);
-    } catch (error) {
-      this.handleProductDuplicateError(error, "create");
-    }
+        const existingSku = await this.productRepository.findBySku(data.sku);
+        if (existingSku) {
+          throw createServiceError("A product with this SKU already exists", 409);
+        }
+
+        try {
+          return await this.productRepository.create(data);
+        } catch (error) {
+          this.handleProductDuplicateError(error, "create");
+        }
+      } catch (error) {
+        await this.releaseGuardSafely(data.categoryId);
+        throw error;
+      }
+    });
   }
 
   async getProductById(
@@ -438,35 +486,84 @@ export class ProductService {
   ): Promise<Product> {
     this.assertAdmin(actor);
 
-    const existing = await this.getProductOrThrow(id);
-
-    if (data.categoryId) {
-      await this.assertCategoryExists(data.categoryId);
-    }
-
-    if (data.slug) {
-      const slugOwner = await this.productRepository.findBySlug(data.slug);
-      if (slugOwner && slugOwner._id !== existing._id) {
-        throw createServiceError("A product with this slug already exists", 409);
+    const updateFields = async (
+      existing: Product,
+      expectedCategoryId?: string
+    ): Promise<Product> => {
+      if (data.slug) {
+        const slugOwner = await this.productRepository.findBySlug(data.slug);
+        if (slugOwner && slugOwner._id !== existing._id) {
+          throw createServiceError("A product with this slug already exists", 409);
+        }
       }
-    }
 
-    if (data.sku) {
-      const skuOwner = await this.productRepository.findBySku(data.sku);
-      if (skuOwner && skuOwner._id !== existing._id) {
-        throw createServiceError("A product with this SKU already exists", 409);
+      if (data.sku) {
+        const skuOwner = await this.productRepository.findBySku(data.sku);
+        if (skuOwner && skuOwner._id !== existing._id) {
+          throw createServiceError("A product with this SKU already exists", 409);
+        }
       }
-    }
 
-    try {
-      const updated = await this.productRepository.update(id, data);
-      if (!updated) {
-        throw createServiceError("Product not found", 404);
+      try {
+        const updated =
+          expectedCategoryId !== undefined
+            ? await this.productRepository.update(id, data, {
+                expectedCategoryId,
+              })
+            : await this.productRepository.update(id, data);
+
+        if (!updated) {
+          if (expectedCategoryId !== undefined) {
+            const current = await this.productRepository.findById(id);
+            if (!current) {
+              throw createServiceError("Product not found", 404);
+            }
+            throw createServiceError(
+              "Product was modified concurrently; retry the request",
+              409
+            );
+          }
+          throw createServiceError("Product not found", 404);
+        }
+        return updated;
+      } catch (error) {
+        this.handleProductDuplicateError(error, "update");
       }
-      return updated;
-    } catch (error) {
-      this.handleProductDuplicateError(error, "update");
-    }
+    };
+
+    return runExclusive(`product:${id}`, async () => {
+      const existing = await this.getProductOrThrow(id);
+      const targetCategoryId = data.categoryId;
+
+      if (targetCategoryId) {
+        assertValidObjectId(targetCategoryId, "categoryId");
+
+        return runExclusive(targetCategoryId, async () => {
+          // Acquire the new category reference before releasing the old one so a
+          // simultaneous hard delete of the target category cannot win.
+          await this.categoryGuardRepository.acquire(targetCategoryId);
+
+          let updated: Product;
+          try {
+            await this.assertAssignableCategory(targetCategoryId);
+            updated = await updateFields(existing, existing.categoryId);
+          } catch (error) {
+            await this.releaseGuardSafely(targetCategoryId);
+            throw error;
+          }
+
+          await this.releaseGuardSafely(
+            existing.categoryId === targetCategoryId
+              ? targetCategoryId
+              : existing.categoryId
+          );
+
+          return updated;
+        });
+      }
+
+      return updateFields(existing);
+    });
   }
 
   async archiveProduct(
@@ -489,28 +586,44 @@ export class ProductService {
     id: string
   ): Promise<{ message: string }> {
     this.assertAdmin(actor);
-    await this.getProductOrThrow(id);
+    assertValidObjectId(id, "product id");
 
-    // Safeguard against orphaning store-product assignments. This check and
-    // the delete below are separate operations because the MongoDB connection
-    // is not configured for multi-document transactions (replica set), so a
-    // concurrent assignProductToStore between these calls can still leave an
-    // orphan assignment. Archiving is the integrity-safe way to retire a
-    // product and keeps existing assignments valid.
-    const assignments = await this.storeProductRepository.countByProductId(id);
-    if (assignments > 0) {
-      throw createServiceError(
-        "Cannot delete a product that is assigned to one or more stores. Archive it instead.",
-        409
-      );
-    }
+    return runExclusive(`product:${id}`, async () => {
+      const product = await this.getProductOrThrow(id);
 
-    const deleted = await this.productRepository.delete(id);
-    if (!deleted) {
-      throw createServiceError("Product not found", 404);
-    }
+      // Safeguard against orphaning store-product assignments. This check and
+      // the delete below are separate operations because the MongoDB connection
+      // is not configured for multi-document transactions (replica set), so a
+      // concurrent assignProductToStore between these calls can still leave an
+      // orphan assignment. Archiving is the integrity-safe way to retire a
+      // product and keeps existing assignments valid.
+      const assignments = await this.storeProductRepository.countByProductId(id);
+      if (assignments > 0) {
+        throw createServiceError(
+          "Cannot delete a product that is assigned to one or more stores. Archive it instead.",
+          409
+        );
+      }
 
-    return { message: "Product deleted successfully" };
+      const deleted = await this.productRepository.delete(id, {
+        expectedCategoryId: product.categoryId,
+      });
+      if (!deleted) {
+        const current = await this.productRepository.findById(id);
+        if (!current) {
+          throw createServiceError("Product not found", 404);
+        }
+        throw createServiceError(
+          "Product was modified concurrently; retry the request",
+          409
+        );
+      }
+
+      // Release the category reference only after the product is actually gone.
+      await this.releaseGuardSafely(product.categoryId);
+
+      return { message: "Product deleted successfully" };
+    });
   }
 
   // ── Store product management ─────────────────────────────────────────────
@@ -801,6 +914,11 @@ export class ProductService {
     const product = await this.getProductOrThrow(productId);
     if (product.status !== "active") {
       throw createServiceError("Product not found", 404);
+    }
+
+    const category = await this.categoryRepository.findById(product.categoryId);
+    if (!category || category.status !== "active") {
+      throw createServiceError("Product is not available in this store", 404);
     }
 
     const assignment = await this.storeProductRepository.findByStoreAndProduct(

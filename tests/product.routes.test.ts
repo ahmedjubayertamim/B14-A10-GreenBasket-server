@@ -1,9 +1,10 @@
 ﻿import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import request from "supertest";
 
-import * as database from "../src/config/database.js";
 import { createApp } from "../src/app.js";
 import type { createAuth } from "../src/config/auth.js";
+import { categoryRepository } from "../src/modules/categories/category.repository.js";
+import { categoryGuardRepository } from "../src/modules/categories/category-guard.repository.js";
 import { productService } from "../src/modules/products/product.service.js";
 import { productRepository } from "../src/modules/products/product.repository.js";
 import { storeProductRepository } from "../src/modules/products/store-product.repository.js";
@@ -149,19 +150,33 @@ const assertPublicAssignment = (item: any) => {
  * tests exercise the real controller -> service -> repository boundary.
  */
 const setupRealServiceMocks = () => {
-  const categoriesFindOne = vi
-    .fn()
-    .mockResolvedValue({ _id: CATEGORY_ID, name: "Fruit" });
-
-  vi.spyOn(database, "getDatabase").mockReturnValue({
-    collection: vi.fn().mockImplementation((name: string) => {
-      if (name === "categories") return { findOne: categoriesFindOne };
-      throw new Error(`Unexpected collection: ${name}`);
-    }),
-  } as never);
+  const categoryFindById = vi
+    .spyOn(categoryRepository, "findById")
+    .mockResolvedValue({
+      _id: CATEGORY_ID,
+      name: "Fruit",
+      slug: "fruit",
+      status: "active",
+    } as any);
 
   return {
-    categoriesFindOne,
+    categoryFindById,
+    guardAcquire: vi
+      .spyOn(categoryGuardRepository, "acquire")
+      .mockResolvedValue({
+        _id: CATEGORY_ID,
+        refCount: 1,
+        state: "active",
+        updatedAt: NOW,
+      }),
+    guardRelease: vi
+      .spyOn(categoryGuardRepository, "release")
+      .mockResolvedValue({
+        _id: CATEGORY_ID,
+        refCount: 0,
+        state: "active",
+        updatedAt: NOW,
+      }),
     storeFindById: vi
       .spyOn(storeRepository, "findById")
       .mockResolvedValue(activeStore as any),
@@ -983,6 +998,45 @@ describe("Route-level authorization and customer security (real ProductService)"
         `/api/stores/${STORE_ID}/products/${PRODUCT_ID}`
       );
       expect(archivedSingle.status).toBe(404);
+    });
+
+    it("hides products in inactive or missing categories from customer catalogue", async () => {
+      spies.categoryFindById.mockResolvedValue({
+        _id: CATEGORY_ID,
+        name: "Fruit",
+        slug: "fruit",
+        status: "inactive",
+      } as any);
+      spies.spFindCustomerCatalogue.mockResolvedValue({
+        storeProducts: [],
+        total: 0,
+        page: 1,
+        limit: 10,
+      } as any);
+
+      const list = await request(app).get(
+        `/api/stores/${STORE_ID}/products?productId=${PRODUCT_ID}`
+      );
+      expect(list.status).toBe(200);
+      expect(list.body.data).toEqual([]);
+      expect(list.body.pagination.total).toBe(0);
+      expect(spies.categoryFindById).not.toHaveBeenCalled();
+
+      const single = await request(app).get(
+        `/api/stores/${STORE_ID}/products/${PRODUCT_ID}`
+      );
+      expect(single.status).toBe(404);
+      expect(spies.categoryFindById).toHaveBeenCalledWith(CATEGORY_ID);
+      expect(spies.spFindByStoreAndProduct).not.toHaveBeenCalled();
+      expect(spies.productUpdate).not.toHaveBeenCalled();
+      expect(spies.productArchive).not.toHaveBeenCalled();
+      expect(spies.productDelete).not.toHaveBeenCalled();
+
+      spies.categoryFindById.mockResolvedValue(null);
+      const missingCategory = await request(app).get(
+        `/api/stores/${STORE_ID}/products/${PRODUCT_ID}`
+      );
+      expect(missingCategory.status).toBe(404);
     });
 
     it("hides unavailable assignments from customer catalogue", async () => {

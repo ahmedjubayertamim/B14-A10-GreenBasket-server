@@ -17,6 +17,13 @@ import {
   createStoreProductRoutes,
   createStoreCatalogueRoutes,
 } from "./modules/products/product.routes.js";
+import {
+  createCategoryPublicRoutes,
+  createCategoryAdminMutationRoutes,
+  createCategoryAdminReadRoutes,
+} from "./modules/categories/category.routes.js";
+import { createCartRoutes } from "./modules/cart/cart.routes.js";
+import { createCustomerRoutes } from "./modules/customers/customer.routes.js";
 
 import {
   requireAuth,
@@ -66,6 +73,9 @@ export const createApp = (auth?: AuthInstance) => {
   // Health routes
   app.use("/api/health", healthRoutes);
 
+  // Public category catalogue (active categories only, no auth).
+  app.use("/api/categories", createCategoryPublicRoutes());
+
   // Public store catalogue (no auth). Mounted before admin store routes.
   app.use("/api/stores", createStoreCatalogueRoutes());
 
@@ -79,6 +89,12 @@ export const createApp = (auth?: AuthInstance) => {
     app.use("/api/store-managers", createStoreManagerRoutes(auth));
   }
 
+  // Category management routes (Admin only)
+  if (auth) {
+    app.use("/api/categories", createCategoryAdminMutationRoutes(auth));
+    app.use("/api/admin/categories", createCategoryAdminReadRoutes(auth));
+  }
+
   // Product management routes (Admin only)
   if (auth) {
     app.use("/api/products", createProductRoutes(auth));
@@ -87,6 +103,16 @@ export const createApp = (auth?: AuthInstance) => {
   // Store-product assignment/management routes (Admin + Store Manager; ownership in service)
   if (auth) {
     app.use("/api/store-products", createStoreProductRoutes(auth));
+  }
+
+  // Customer shopping cart routes (Customer only)
+  if (auth) {
+    app.use("/api/cart", createCartRoutes(auth));
+  }
+
+  // Customer management routes (Customer self-service + Admin management)
+  if (auth) {
+    app.use("/api/customers", createCustomerRoutes(auth));
   }
 
   // Protected routes

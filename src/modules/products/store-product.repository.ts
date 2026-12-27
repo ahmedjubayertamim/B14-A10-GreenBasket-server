@@ -222,8 +222,9 @@ export class StoreProductRepository {
 
   /**
    * Customer catalogue query.
-   * Uses aggregation so product-status filtering happens BEFORE pagination/count.
-   * Returns only customer-safe fields (no costPrice) and preserves Decimal128.
+   * Uses aggregation so product-status and active-category filtering happen
+   * BEFORE pagination/count. Returns only customer-safe fields (no costPrice)
+   * and preserves Decimal128.
    */
   async findCustomerCatalogue(
     query: CustomerCatalogueQuery
@@ -279,6 +280,16 @@ export class StoreProductRepository {
       },
       { $unwind: "$product" },
       { $match: { "product.status": "active" } },
+      {
+        $lookup: {
+          from: "categories",
+          localField: "product.categoryId",
+          foreignField: "_id",
+          as: "category",
+        },
+      },
+      { $unwind: "$category" },
+      { $match: { "category.status": "active" } },
       { $sort: { createdAt: -1 as const } },
       {
         $facet: {

@@ -70,6 +70,11 @@ export const globalErrorHandler = (
         message = "A store with this slug already exists.";
       } else if (requestPath.startsWith("/api/products")) {
         message = "A product with this slug already exists.";
+      } else if (
+        requestPath.startsWith("/api/categories") ||
+        requestPath.startsWith("/api/admin/categories")
+      ) {
+        message = "A category with this slug already exists.";
       }
     } else if (
       duplicateField === "sku" &&

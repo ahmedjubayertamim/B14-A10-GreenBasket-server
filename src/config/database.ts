@@ -5,6 +5,72 @@ import { env } from "./env.js";
 let client: MongoClient | null = null;
 let database: Db | null = null;
 
+/**
+ * Validates existing category data before creating the unique slug index so
+ * legacy duplicate or missing slugs do not abort application startup.
+ * This check is read-only; it never modifies database records.
+ */
+const ensureUniqueCategorySlugIndex = async (db: Db): Promise<void> => {
+  const collection = db.collection("categories");
+
+  // Some repository unit tests provide a createIndex-only collection mock.
+  if (
+    typeof collection.countDocuments === "function" &&
+    typeof collection.aggregate === "function"
+  ) {
+    const invalidSlugCount = await collection.countDocuments({
+      $or: [
+        { slug: { $exists: false } },
+        { slug: null },
+        { slug: "" },
+        { slug: { $not: { $type: "string" } } },
+      ],
+    });
+
+    if (invalidSlugCount > 0) {
+      console.warn(
+        `Skipping unique_category_slug index: ${invalidSlugCount} category document(s) have missing or invalid slugs. Remediate the data before enabling this index.`
+      );
+      return;
+    }
+
+    const duplicates = await collection
+      .aggregate<{ _id: string; count: number }>([
+        { $group: { _id: "$slug", count: { $sum: 1 } } },
+        { $match: { count: { $gt: 1 } } },
+        { $limit: 1 },
+      ])
+      .toArray();
+
+    if (duplicates.length > 0) {
+      console.warn(
+        `Skipping unique_category_slug index: duplicate category slug "${duplicates[0]._id}" found. Remediate the data before enabling this index.`
+      );
+      return;
+    }
+  }
+
+  try {
+    await collection.createIndex(
+      { slug: 1 },
+      {
+        unique: true,
+        name: "unique_category_slug",
+      }
+    );
+  } catch (error) {
+    // Guard the narrow window where duplicate data is written after validation.
+    if ((error as { code?: unknown })?.code === 11000) {
+      console.warn(
+        "Skipping unique_category_slug index: duplicate category slugs were written before index creation. Remediate the data before enabling this index."
+      );
+      return;
+    }
+
+    throw error;
+  }
+};
+
 export const initializeIndexes = async (db: Db): Promise<void> => {
   // Stores: prevent duplicate slugs
   await db.collection("stores").createIndex(
@@ -36,6 +102,42 @@ export const initializeIndexes = async (db: Db): Promise<void> => {
     { role: 1, createdAt: -1 },
     {
       name: "user_role_createdAt_idx",
+    }
+  );
+
+  // Users / Customers: optimize admin customer status filtering & listing
+  await db.collection("user").createIndex(
+    { role: 1, banned: 1, createdAt: -1 },
+    {
+      name: "user_role_banned_createdAt_idx",
+    }
+  );
+
+  // Customer profiles: optimize address lookup by addressId
+  await db.collection("customer_profiles").createIndex(
+    { "addresses.id": 1 },
+    {
+      name: "customer_profile_address_id_idx",
+    }
+  );
+
+  // Categories: prevent duplicate slugs (after read-only data validation)
+  // and optimize status filtering
+  await ensureUniqueCategorySlugIndex(db);
+
+  await db.collection("categories").createIndex(
+    { status: 1, createdAt: -1 },
+    {
+      name: "category_status_createdAt_idx",
+    }
+  );
+
+  // Category reference guards: supports reconciliation and diagnostics.
+  // `_id` is unique by default (one guard per category id).
+  await db.collection("category_guards").createIndex(
+    { state: 1 },
+    {
+      name: "category_guard_state_idx",
     }
   );
 
@@ -116,6 +218,14 @@ export const initializeIndexes = async (db: Db): Promise<void> => {
     }
   );
 
+  // Carts: one cart per customer (_id = customerId), optimize item lookups
+  await db.collection("carts").createIndex(
+    { "items.storeId": 1, "items.productId": 1 },
+    {
+      name: "cart_items_store_product_idx",
+    }
+  );
+
   console.log("Database indexes initialized");
 };
 
@@ -141,6 +251,18 @@ export const connectDatabase = async (): Promise<Db> => {
     const db = mongoClient.db(env.MONGODB_DB_NAME);
 
     await db.command({ ping: 1 });
+
+    // Read-only topology diagnostic. The guard architecture uses
+    // single-document atomic updates and works on both standalone and replica
+    // set deployments; transactions are neither required nor assumed.
+    try {
+      const hello = await db.command({ hello: 1 });
+      console.log(
+        `MongoDB topology: ${hello.setName ? `replica set "${hello.setName}"` : "standalone"}`
+      );
+    } catch {
+      console.log("MongoDB topology: unavailable (continuing without transactions)");
+    }
 
     // Initialize indexes before accepting API requests
     await initializeIndexes(db);
