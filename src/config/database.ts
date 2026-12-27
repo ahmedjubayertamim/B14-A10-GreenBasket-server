@@ -226,6 +226,45 @@ export const initializeIndexes = async (db: Db): Promise<void> => {
     }
   );
 
+  // Orders: enforce idempotency and unique order numbers
+  await db.collection("orders").createIndex(
+    { customerId: 1, idempotencyKey: 1 },
+    {
+      unique: true,
+      name: "unique_customer_order_idempotency",
+    }
+  );
+
+  await db.collection("orders").createIndex(
+    { orderNumber: 1 },
+    {
+      unique: true,
+      name: "unique_order_number",
+    }
+  );
+
+  // Orders: optimize customer history, store-scoped listing, and admin filters
+  await db.collection("orders").createIndex(
+    { customerId: 1, createdAt: -1 },
+    {
+      name: "order_customer_createdAt_idx",
+    }
+  );
+
+  await db.collection("orders").createIndex(
+    { "storeOrders.storeId": 1, createdAt: -1 },
+    {
+      name: "order_store_createdAt_idx",
+    }
+  );
+
+  await db.collection("orders").createIndex(
+    { status: 1, createdAt: -1 },
+    {
+      name: "order_status_createdAt_idx",
+    }
+  );
+
   console.log("Database indexes initialized");
 };
 

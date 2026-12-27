@@ -12,6 +12,7 @@ export interface CartItemDocument {
 export interface CartDocument {
   _id: string;
   items: CartItemDocument[];
+  version?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -29,6 +30,7 @@ export interface CartRecord {
   _id: string;
   customerId: string;
   items: CartItemRecord[];
+  version?: number;
   createdAt: Date;
   updatedAt: Date;
 }

@@ -84,7 +84,7 @@ describe("CartRepository", () => {
         },
       },
       expect.objectContaining({
-        $inc: { "items.$.quantity": 3 },
+        $inc: { "items.$.quantity": 3, version: 1 },
       }),
       { returnDocument: "after" }
     );
@@ -195,5 +195,125 @@ describe("CartRepository", () => {
     const writeError = Object.assign(new Error("write failed"), { code: 50 });
     col.findOneAndUpdate.mockRejectedValueOnce(writeError);
     await expect(repo.clearCart(CUSTOMER_ID)).rejects.toBe(writeError);
+  });
+
+  it("removeOrderedItems removes ordered snapshot items while preserving newly added items and quantity increments", async () => {
+    const OTHER_STORE = "507f1f77bcf86cd799439091";
+    const OTHER_PRODUCT = "507f1f77bcf86cd799439092";
+    const currentDoc = {
+      _id: CUSTOMER_ID,
+      version: 3,
+      items: [
+        {
+          storeId: STORE_ID,
+          productId: PRODUCT_ID,
+          quantity: 5, // snapshot had 3; +2 added after snapshot
+          unitPrice: Decimal128.fromString("19.99"),
+          addedAt: NOW,
+          updatedAt: NOW,
+        },
+        {
+          storeId: OTHER_STORE,
+          productId: OTHER_PRODUCT,
+          quantity: 1, // added after snapshot
+          unitPrice: Decimal128.fromString("5.00"),
+          addedAt: NOW,
+          updatedAt: NOW,
+        },
+      ],
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+
+    col.findOne.mockResolvedValueOnce(currentDoc);
+    col.findOneAndUpdate.mockImplementationOnce(
+      async (
+        filter: Record<string, unknown>,
+        update: { $set: { items: typeof currentDoc.items }; $inc: { version: number } }
+      ) => {
+        expect(filter).toEqual({ _id: CUSTOMER_ID, version: 3 });
+        expect(update.$inc).toEqual({ version: 1 });
+        expect(update.$set.items).toHaveLength(2);
+        expect(update.$set.items[0].quantity).toBe(2); // 5 - 3
+        expect(update.$set.items[1]).toMatchObject({
+          storeId: OTHER_STORE,
+          productId: OTHER_PRODUCT,
+          quantity: 1,
+        });
+        return {
+          ...currentDoc,
+          version: 4,
+          items: update.$set.items,
+        };
+      }
+    );
+
+    const updated = await repo.removeOrderedItems(CUSTOMER_ID, [
+      { storeId: STORE_ID, productId: PRODUCT_ID, quantity: 3 },
+    ]);
+
+    expect(updated?.version).toBe(4);
+    expect(updated?.items).toHaveLength(2);
+    expect(updated?.items[0].quantity).toBe(2);
+    expect(updated?.items[1].productId).toBe(OTHER_PRODUCT);
+  });
+
+  it("removeOrderedItems retries on CAS version conflict and supports legacy versionless carts", async () => {
+    const legacyDoc = {
+      ...makeCartDoc(2, "10.00"),
+    };
+    const nextDoc = {
+      ...makeCartDoc(4, "10.00"),
+      version: 1,
+    };
+
+    col.findOne
+      .mockResolvedValueOnce(legacyDoc)
+      .mockResolvedValueOnce(nextDoc);
+    col.findOneAndUpdate
+      .mockResolvedValueOnce(null) // conflict on legacy version
+      .mockImplementationOnce(
+        async (
+          filter: Record<string, unknown>,
+          update: { $set: { items: typeof nextDoc.items }; $inc: { version: number } }
+        ) => {
+          expect(filter).toEqual({ _id: CUSTOMER_ID, version: 1 });
+          expect(update.$inc).toEqual({ version: 1 });
+          expect(update.$set.items[0].quantity).toBe(2); // 4 - 2
+          return { ...nextDoc, version: 2, items: update.$set.items };
+        }
+      );
+
+    const result = await repo.removeOrderedItems(CUSTOMER_ID, [
+      { storeId: STORE_ID, productId: PRODUCT_ID, quantity: 2 },
+    ]);
+
+    expect(col.findOneAndUpdate).toHaveBeenNthCalledWith(
+      1,
+      { _id: CUSTOMER_ID, version: { $exists: false } },
+      expect.objectContaining({ $inc: { version: 1 } }),
+      { returnDocument: "after" }
+    );
+    expect(result?.version).toBe(2);
+    expect(result?.items[0].quantity).toBe(2);
+  });
+
+  it("removeOrderedItems fails closed with 503 on corrupted version and 409 on retry exhaustion", async () => {
+    col.findOne.mockResolvedValueOnce({ ...makeCartDoc(2, "10.00"), version: -1 });
+    await expect(
+      repo.removeOrderedItems(CUSTOMER_ID, [
+        { storeId: STORE_ID, productId: PRODUCT_ID, quantity: 1 },
+      ])
+    ).rejects.toMatchObject({ statusCode: 503 });
+
+    col.findOne.mockResolvedValue({ ...makeCartDoc(2, "10.00"), version: 1 });
+    col.findOneAndUpdate.mockResolvedValue(null);
+    await expect(
+      repo.removeOrderedItems(
+        CUSTOMER_ID,
+        [{ storeId: STORE_ID, productId: PRODUCT_ID, quantity: 1 }],
+        2
+      )
+    ).rejects.toMatchObject({ statusCode: 409 });
   });
 });

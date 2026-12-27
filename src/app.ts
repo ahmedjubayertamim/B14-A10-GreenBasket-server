@@ -24,6 +24,7 @@ import {
 } from "./modules/categories/category.routes.js";
 import { createCartRoutes } from "./modules/cart/cart.routes.js";
 import { createCustomerRoutes } from "./modules/customers/customer.routes.js";
+import { createOrderRoutes } from "./modules/orders/order.routes.js";
 
 import {
   requireAuth,
@@ -113,6 +114,11 @@ export const createApp = (auth?: AuthInstance) => {
   // Customer management routes (Customer self-service + Admin management)
   if (auth) {
     app.use("/api/customers", createCustomerRoutes(auth));
+  }
+
+  // Order management routes (Customer checkout/history, Store Manager, Admin)
+  if (auth) {
+    app.use("/api/orders", createOrderRoutes(auth));
   }
 
   // Protected routes
