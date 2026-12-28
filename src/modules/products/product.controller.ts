@@ -10,6 +10,7 @@ import {
 } from "./product.validation.js";
 import {
   createStoreProductSchema,
+  customerCatalogueQuerySchema,
   storeProductQuerySchema,
   updateStoreProductSchema,
 } from "./store-product.validation.js";
@@ -358,7 +359,7 @@ export class ProductController {
   getStoreProductsForCustomer = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { storeId } = storeCatalogueParamSchema.parse(req.params);
-      const query = storeProductQuerySchema.parse({ ...req.query, storeId });
+      const query = customerCatalogueQuerySchema.parse({ ...req.query, storeId });
       const result = await productService.getStoreProductsForCustomer({
         ...query,
         storeId,

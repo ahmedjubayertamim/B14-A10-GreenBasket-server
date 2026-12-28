@@ -154,7 +154,23 @@ describe("ProductService", () => {
             productId: PRODUCT_ID,
             sellingPrice: "120.50",
             availability: "available",
+            inStock: true,
             isFeatured: false,
+            product: {
+              _id: PRODUCT_ID,
+              name: "Fresh Apples",
+              slug: "fresh-apples",
+              description: "Crisp apples",
+              brand: "Farm",
+              unit: "kg",
+              images: [],
+              categoryId: CATEGORY_ID,
+            },
+            category: {
+              _id: CATEGORY_ID,
+              name: "Fruit",
+              slug: "fruit",
+            },
             createdAt: NOW,
             updatedAt: NOW,
           },
@@ -837,7 +853,23 @@ describe("ProductService", () => {
           productId: PRODUCT_ID,
           sellingPrice: "120.50",
           availability: "available",
+          inStock: true,
           isFeatured: true,
+          product: {
+            _id: PRODUCT_ID,
+            name: "Fresh Apples",
+            slug: "fresh-apples",
+            description: "Crisp apples",
+            brand: "Farm",
+            unit: "kg",
+            images: [],
+            categoryId: CATEGORY_ID,
+          },
+          category: {
+            _id: CATEGORY_ID,
+            name: "Fruit",
+            slug: "fruit",
+          },
           createdAt: NOW,
           updatedAt: NOW,
         },
@@ -863,10 +895,13 @@ describe("ProductService", () => {
     expect(item).not.toHaveProperty("lowStockThreshold");
     expect(item.sellingPrice).toBe("120.50");
     expect(item.availability).toBe("available");
+    expect(item.inStock).toBe(true);
+    expect(item.product?.name).toBe("Fresh Apples");
+    expect(item.category?.slug).toBe("fruit");
     expect(result.total).toBe(1);
   });
 
-  it("passes customer filters (isFeatured/minPrice/maxPrice/productId) to aggregation", async () => {
+  it("passes customer filters (categoryId/search/sort/isFeatured/minPrice/maxPrice/productId) to aggregation", async () => {
     storeProductRepo.findCustomerCatalogue.mockResolvedValue({
       storeProducts: [],
       total: 0,
@@ -877,6 +912,9 @@ describe("ProductService", () => {
     await service.getStoreProductsForCustomer({
       storeId: STORE_ID,
       productId: PRODUCT_ID,
+      categoryId: CATEGORY_ID,
+      search: "apple",
+      sort: "price_desc",
       isFeatured: true,
       minPrice: "10.00",
       maxPrice: "50.00",
@@ -887,6 +925,9 @@ describe("ProductService", () => {
     expect(storeProductRepo.findCustomerCatalogue).toHaveBeenCalledWith({
       storeId: STORE_ID,
       productId: PRODUCT_ID,
+      categoryId: CATEGORY_ID,
+      search: "apple",
+      sort: "price_desc",
       isFeatured: true,
       minPrice: "10.00",
       maxPrice: "50.00",
@@ -895,7 +936,17 @@ describe("ProductService", () => {
     });
   });
 
-  it("customer single product lookup hides internal fields and rejects unavailable/inactive", async () => {
+  it("customer listing rejects invalid categoryId", async () => {
+    await expect(
+      service.getStoreProductsForCustomer({
+        storeId: STORE_ID,
+        categoryId: "bad-category",
+      })
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(storeProductRepo.findCustomerCatalogue).not.toHaveBeenCalled();
+  });
+
+  it("customer single product lookup returns safe enriched projection, accurate inStock, and hides internal fields", async () => {
     storeProductRepo.findByStoreAndProduct.mockResolvedValue(sampleAssignment);
     const ok = await service.getStoreProductForCustomer(STORE_ID, PRODUCT_ID);
     expect(ok).not.toHaveProperty("costPrice");
@@ -903,6 +954,35 @@ describe("ProductService", () => {
     expect(ok).not.toHaveProperty("lowStockThreshold");
     expect(ok.sellingPrice).toBe("120.50");
     expect(ok.availability).toBe("available");
+    expect(ok.inStock).toBe(true);
+    expect(ok.product).toEqual({
+      _id: PRODUCT_ID,
+      name: "Fresh Apples",
+      slug: "fresh-apples",
+      description: "Crisp apples",
+      brand: "Farm",
+      unit: "kg",
+      images: [],
+      categoryId: CATEGORY_ID,
+    });
+    expect(ok.category).toEqual({
+      _id: CATEGORY_ID,
+      name: "Fruit",
+      slug: "fruit",
+    });
+
+    // Zero stockQuantity (Decimal128 strings "0" and "0.000") must report inStock: false
+    storeProductRepo.findByStoreAndProduct.mockResolvedValue({
+      ...sampleAssignment,
+      stockQuantity: "0",
+    });
+    expect((await service.getStoreProductForCustomer(STORE_ID, PRODUCT_ID)).inStock).toBe(false);
+
+    storeProductRepo.findByStoreAndProduct.mockResolvedValue({
+      ...sampleAssignment,
+      stockQuantity: "0.000",
+    });
+    expect((await service.getStoreProductForCustomer(STORE_ID, PRODUCT_ID)).inStock).toBe(false);
 
     storeProductRepo.findByStoreAndProduct.mockResolvedValue({ ...sampleAssignment, availability: "unavailable" });
     await expect(service.getStoreProductForCustomer(STORE_ID, PRODUCT_ID)).rejects.toMatchObject({ statusCode: 404 });
@@ -989,8 +1069,8 @@ describe("ProductService", () => {
     storeProductRepo.findCustomerCatalogue
       .mockResolvedValueOnce({
         storeProducts: [
-          { _id: "507f1f77bcf86cd799439101", storeId: STORE_ID, productId: "507f1f77bcf86cd799439201", sellingPrice: "10.00", availability: "available", isFeatured: false, createdAt: NOW, updatedAt: NOW },
-          { _id: "507f1f77bcf86cd799439102", storeId: STORE_ID, productId: "507f1f77bcf86cd799439202", sellingPrice: "11.00", availability: "available", isFeatured: false, createdAt: NOW, updatedAt: NOW },
+          { _id: "507f1f77bcf86cd799439101", storeId: STORE_ID, productId: "507f1f77bcf86cd799439201", sellingPrice: "10.00", availability: "available", inStock: true, isFeatured: false, createdAt: NOW, updatedAt: NOW },
+          { _id: "507f1f77bcf86cd799439102", storeId: STORE_ID, productId: "507f1f77bcf86cd799439202", sellingPrice: "11.00", availability: "available", inStock: true, isFeatured: false, createdAt: NOW, updatedAt: NOW },
         ],
         total: 3,
         page: 1,
@@ -998,7 +1078,7 @@ describe("ProductService", () => {
       })
       .mockResolvedValueOnce({
         storeProducts: [
-          { _id: "507f1f77bcf86cd799439103", storeId: STORE_ID, productId: "507f1f77bcf86cd799439203", sellingPrice: "12.00", availability: "available", isFeatured: false, createdAt: NOW, updatedAt: NOW },
+          { _id: "507f1f77bcf86cd799439103", storeId: STORE_ID, productId: "507f1f77bcf86cd799439203", sellingPrice: "12.00", availability: "available", inStock: false, isFeatured: false, createdAt: NOW, updatedAt: NOW },
         ],
         total: 3,
         page: 2,

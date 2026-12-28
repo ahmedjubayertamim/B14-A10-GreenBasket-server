@@ -8,6 +8,13 @@ export const PRODUCT_AVAILABILITIES = [
   "unavailable",
 ] as const;
 
+export const CUSTOMER_CATALOGUE_SORTS = [
+  "newest",
+  "price_asc",
+  "price_desc",
+  "name_asc",
+] as const;
+
 const DECIMAL_PATTERN = /^\d+(?:\.\d+)?$/;
 const MAX_INTEGER_DIGITS = 12;
 const PRICE_MAX_SCALE = 2;
@@ -113,7 +120,40 @@ export const storeProductQuerySchema = z
     }
   );
 
+export const customerCatalogueQuerySchema = z
+  .strictObject({
+    storeId: objectIdSchema.optional(),
+    productId: objectIdSchema.optional(),
+    categoryId: objectIdSchema.optional(),
+    search: z.string().trim().max(100).optional(),
+    sort: z.enum(CUSTOMER_CATALOGUE_SORTS).optional(),
+    isFeatured: queryBooleanSchema.optional(),
+    minPrice: priceDecimalSchema("minPrice").optional(),
+    maxPrice: priceDecimalSchema("maxPrice").optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(10),
+  })
+  .refine(
+    (data) => {
+      if (data.minPrice === undefined || data.maxPrice === undefined) {
+        return true;
+      }
+
+      return (
+        toScaledBigInt(data.minPrice, PRICE_MAX_SCALE) <=
+        toScaledBigInt(data.maxPrice, PRICE_MAX_SCALE)
+      );
+    },
+    {
+      message: "minPrice must be less than or equal to maxPrice",
+      path: ["minPrice"],
+    }
+  );
+
 export type StoreProductParamDTO = z.infer<typeof storeProductParamSchema>;
 export type CreateStoreProductDTO = z.infer<typeof createStoreProductSchema>;
 export type UpdateStoreProductDTO = z.infer<typeof updateStoreProductSchema>;
 export type StoreProductQueryDTO = z.infer<typeof storeProductQuerySchema>;
+export type CustomerCatalogueQueryDTO = z.infer<
+  typeof customerCatalogueQuerySchema
+>;

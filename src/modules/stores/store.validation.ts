@@ -23,6 +23,12 @@ export const storeQuerySchema = z.strictObject({
   limit: z.coerce.number().int().min(1).max(100).default(10),
 });
 
+export const publicStoreQuerySchema = z.strictObject({
+  search: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+});
+
 export const storeAddressSchema = z.strictObject({
   street: z.string().trim().min(1, "Street is required"),
   city: z.string().trim().min(1, "City is required"),
@@ -92,3 +98,4 @@ export const updateStoreSchema = z
 export type CreateStoreDTO = z.infer<typeof createStoreSchema>;
 export type UpdateStoreDTO = z.infer<typeof updateStoreSchema>;
 export type StoreQueryDTO = z.infer<typeof storeQuerySchema>;
+export type PublicStoreQueryDTO = z.infer<typeof publicStoreQuerySchema>;

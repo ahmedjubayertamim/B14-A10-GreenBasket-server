@@ -6,10 +6,27 @@ import { isValidObjectId } from "../../utils/object-id.js";
 
 import type {
   Store,
+  PublicStore,
+  PublicStoreQuery,
   CreateStoreInput,
   UpdateStoreInput,
   StoreQuery,
 } from "./store.types.js";
+
+const PUBLIC_STORE_PROJECTION = {
+  _id: 1,
+  name: 1,
+  slug: 1,
+  description: 1,
+  address: 1,
+  logo: 1,
+  status: 1,
+  createdAt: 1,
+  updatedAt: 1,
+} as const;
+
+const escapeRegex = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const getCollection = (): Collection<Store> => {
   return getDatabase().collection<Store>("stores");
@@ -58,10 +75,7 @@ export class StoreRepository {
     }
 
     if (query.search) {
-      const escapedSearch = query.search.replace(
-        /[.*+?^${}()|[\]\\]/g,
-        "\\$&"
-      );
+      const escapedSearch = escapeRegex(query.search);
 
       filter.$or = [
         { name: { $regex: escapedSearch, $options: "i" } },
@@ -89,6 +103,65 @@ export class StoreRepository {
       page,
       limit,
     };
+  }
+
+  /**
+   * Lists only active stores with a strict customer-safe projection
+   * (excludes email and phone).
+   */
+  async findAllPublic(query: PublicStoreQuery = {}): Promise<{
+    stores: PublicStore[];
+    total: number;
+    page: number;
+    limit: number;
+  }> {
+    const page = Math.max(1, query.page ?? 1);
+    const limit = Math.min(100, Math.max(1, query.limit ?? 10));
+
+    const filter: Filter<Store> = {
+      status: "active",
+    };
+
+    if (query.search) {
+      const escapedSearch = escapeRegex(query.search.trim());
+      filter.$or = [
+        { name: { $regex: escapedSearch, $options: "i" } },
+        { slug: { $regex: escapedSearch, $options: "i" } },
+        { "address.city": { $regex: escapedSearch, $options: "i" } },
+      ];
+    }
+
+    const collection = getCollection();
+
+    const [stores, total] = await Promise.all([
+      collection
+        .find(filter, { projection: PUBLIC_STORE_PROJECTION })
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .toArray(),
+      collection.countDocuments(filter),
+    ]);
+
+    return {
+      stores: stores as PublicStore[],
+      total,
+      page,
+      limit,
+    };
+  }
+
+  async findPublicById(id: string): Promise<PublicStore | null> {
+    if (!isValidObjectId(id)) {
+      return null;
+    }
+
+    const store = await getCollection().findOne(
+      { _id: id, status: "active" } as Filter<Store>,
+      { projection: PUBLIC_STORE_PROJECTION }
+    );
+
+    return store as PublicStore | null;
   }
 
   async update(

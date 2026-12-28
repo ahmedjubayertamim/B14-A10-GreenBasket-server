@@ -107,14 +107,30 @@ const otherStoreAssignment = {
   productId: PRODUCT_ID_2,
 };
 
-/** Customer-safe record (Phase 11.3.1 response shape). */
+/** Customer-safe record (Phase 11.3.1 + Option A enriched response shape). */
 const publicAssignment = {
   _id: ASSIGNMENT_ID,
   storeId: STORE_ID,
   productId: PRODUCT_ID,
   sellingPrice: "120.50",
   availability: "available",
+  inStock: true,
   isFeatured: true,
+  product: {
+    _id: PRODUCT_ID,
+    name: "Fresh Apples",
+    slug: "fresh-apples",
+    description: "Crisp apples",
+    brand: "GreenBasket Farms",
+    unit: "kg",
+    images: [],
+    categoryId: CATEGORY_ID,
+  },
+  category: {
+    _id: CATEGORY_ID,
+    name: "Fruit",
+    slug: "fruit",
+  },
   createdAt: NOW,
   updatedAt: NOW,
 };
@@ -142,7 +158,16 @@ const assertPublicAssignment = (item: any) => {
   expect(item).not.toHaveProperty("lowStockThreshold");
   expect(item.sellingPrice).toBe("120.50");
   expect(item.availability).toBe("available");
+  expect(typeof item.inStock).toBe("boolean");
   expect(item.isFeatured).toBe(true);
+  expect(item.product).toBeDefined();
+  expect(item.product).not.toHaveProperty("sku");
+  expect(item.product).not.toHaveProperty("status");
+  expect(item.category).toEqual({
+    _id: CATEGORY_ID,
+    name: "Fruit",
+    slug: "fruit",
+  });
 };
 
 /**
@@ -1073,7 +1098,7 @@ describe("Route-level authorization and customer security (real ProductService)"
       } as any);
 
       const res = await request(app).get(
-        `/api/stores/${STORE_ID}/products?page=2&limit=1&isFeatured=true&minPrice=10.00&maxPrice=200.00`
+        `/api/stores/${STORE_ID}/products?page=2&limit=1&isFeatured=true&minPrice=10.00&maxPrice=200.00&search=apples&categoryId=${CATEGORY_ID}&sort=name_asc`
       );
       expect(res.status).toBe(200);
       expect(res.body.pagination).toEqual({
@@ -1090,9 +1115,13 @@ describe("Route-level authorization and customer security (real ProductService)"
           isFeatured: true,
           minPrice: "10.00",
           maxPrice: "200.00",
+          search: "apples",
+          categoryId: CATEGORY_ID,
+          sort: "name_asc",
         })
       );
       assertPublicAssignment(res.body.data[0]);
+      expect(res.body.data[0].inStock).toBe(true);
     });
   });
 
@@ -1201,6 +1230,8 @@ describe("Route-level authorization and customer security (real ProductService)"
         "limit=101",
         "isFeatured=yes",
         "minPrice=20.00&maxPrice=10.00",
+        "sort=invalid",
+        "categoryId=bad-id",
         "unknown=value",
       ];
       for (const qs of customerQueries) {

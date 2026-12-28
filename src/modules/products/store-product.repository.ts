@@ -8,6 +8,7 @@ import {
 import { getDatabase } from "../../config/database.js";
 import { isValidObjectId } from "../../utils/object-id.js";
 
+import type { ProductImage, ProductUnit } from "./product.types.js";
 import type {
   CreateStoreProductInput,
   ProductAvailability,
@@ -42,6 +43,29 @@ export interface StoreProductRecordListResult {
   limit: number;
 }
 
+export type CustomerCatalogueSort =
+  | "newest"
+  | "price_asc"
+  | "price_desc"
+  | "name_asc";
+
+export interface PublicProductSummary {
+  _id: string;
+  name: string;
+  slug: string;
+  description?: string;
+  brand?: string;
+  unit: ProductUnit;
+  images: ProductImage[];
+  categoryId: string;
+}
+
+export interface PublicCategorySummary {
+  _id: string;
+  name: string;
+  slug: string;
+}
+
 /** Customer-safe store product record (no cost/inventory internals). */
 export interface PublicStoreProductRecord {
   _id: string;
@@ -49,7 +73,10 @@ export interface PublicStoreProductRecord {
   productId: string;
   sellingPrice: string;
   availability: ProductAvailability;
+  inStock: boolean;
   isFeatured: boolean;
+  product?: PublicProductSummary;
+  category?: PublicCategorySummary;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -64,11 +91,60 @@ export interface PublicStoreProductRecordListResult {
 export interface CustomerCatalogueQuery {
   storeId: string;
   productId?: string;
+  categoryId?: string;
+  search?: string;
+  sort?: CustomerCatalogueSort;
   isFeatured?: boolean;
   minPrice?: string;
   maxPrice?: string;
   page?: number;
   limit?: number;
+}
+
+const escapeRegex = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const buildCustomerSortStage = (
+  sort?: CustomerCatalogueSort
+): Record<string, 1 | -1> => {
+  switch (sort) {
+    case "price_asc":
+      return { sellingPrice: 1, createdAt: -1 };
+    case "price_desc":
+      return { sellingPrice: -1, createdAt: -1 };
+    case "name_asc":
+      return { "product.name": 1, createdAt: -1 };
+    case "newest":
+    default:
+      return { createdAt: -1 };
+  }
+};
+
+interface CustomerCatalogueAggregationDoc {
+  _id: string;
+  storeId: string;
+  productId: string;
+  sellingPrice: Decimal128;
+  availability: ProductAvailability;
+  inStock: boolean;
+  isFeatured: boolean;
+  product?: {
+    _id: string;
+    name: string;
+    slug: string;
+    description?: string;
+    brand?: string;
+    unit: ProductUnit;
+    images: ProductImage[];
+    categoryId: string;
+  };
+  category?: {
+    _id: string;
+    name: string;
+    slug: string;
+  };
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 const toDecimal128 = (value: string): Decimal128 =>
@@ -222,9 +298,10 @@ export class StoreProductRepository {
 
   /**
    * Customer catalogue query.
-   * Uses aggregation so product-status and active-category filtering happen
-   * BEFORE pagination/count. Returns only customer-safe fields (no costPrice)
-   * and preserves Decimal128.
+   * Uses aggregation so product-status, active-category, categoryId, and search
+   * filtering happen BEFORE sort and pagination/count. Returns only
+   * customer-safe fields with boolean `inStock` (never costPrice,
+   * stockQuantity, or lowStockThreshold) and preserves Decimal128.
    */
   async findCustomerCatalogue(
     query: CustomerCatalogueQuery
@@ -234,7 +311,8 @@ export class StoreProductRepository {
 
     if (
       !isValidObjectId(query.storeId) ||
-      (query.productId && !isValidObjectId(query.productId))
+      (query.productId && !isValidObjectId(query.productId)) ||
+      (query.categoryId && !isValidObjectId(query.categoryId))
     ) {
       return {
         storeProducts: [],
@@ -268,6 +346,25 @@ export class StoreProductRepository {
       match.sellingPrice = priceFilter;
     }
 
+    const productMatch: Record<string, unknown> = {
+      "product.status": "active",
+    };
+
+    if (query.categoryId) {
+      productMatch["product.categoryId"] = query.categoryId;
+    }
+
+    const trimmedSearch = query.search?.trim();
+    if (trimmedSearch) {
+      const escapedSearch = escapeRegex(trimmedSearch);
+      productMatch.$or = [
+        { "product.name": { $regex: escapedSearch, $options: "i" } },
+        { "product.slug": { $regex: escapedSearch, $options: "i" } },
+        { "product.brand": { $regex: escapedSearch, $options: "i" } },
+        { "product.tags": { $regex: escapedSearch, $options: "i" } },
+      ];
+    }
+
     const pipeline = [
       { $match: match },
       {
@@ -279,7 +376,7 @@ export class StoreProductRepository {
         },
       },
       { $unwind: "$product" },
-      { $match: { "product.status": "active" } },
+      { $match: productMatch },
       {
         $lookup: {
           from: "categories",
@@ -290,7 +387,7 @@ export class StoreProductRepository {
       },
       { $unwind: "$category" },
       { $match: { "category.status": "active" } },
-      { $sort: { createdAt: -1 as const } },
+      { $sort: buildCustomerSortStage(query.sort) },
       {
         $facet: {
           items: [
@@ -303,7 +400,28 @@ export class StoreProductRepository {
                 productId: 1,
                 sellingPrice: 1,
                 availability: 1,
+                inStock: {
+                  $and: [
+                    { $eq: ["$availability", "available"] },
+                    { $gt: ["$stockQuantity", Decimal128.fromString("0")] },
+                  ],
+                },
                 isFeatured: 1,
+                product: {
+                  _id: "$product._id",
+                  name: "$product.name",
+                  slug: "$product.slug",
+                  description: "$product.description",
+                  brand: "$product.brand",
+                  unit: "$product.unit",
+                  images: "$product.images",
+                  categoryId: "$product.categoryId",
+                },
+                category: {
+                  _id: "$category._id",
+                  name: "$category.name",
+                  slug: "$category.slug",
+                },
                 createdAt: 1,
                 updatedAt: 1,
               },
@@ -316,7 +434,10 @@ export class StoreProductRepository {
 
     const collection = getCollection();
     const [result] = await collection
-      .aggregate<{ items: StoreProduct[]; totalCount: Array<{ count: number }> }>(pipeline)
+      .aggregate<{
+        items: CustomerCatalogueAggregationDoc[];
+        totalCount: Array<{ count: number }>;
+      }>(pipeline)
       .toArray();
 
     const items = result?.items ?? [];
@@ -329,7 +450,31 @@ export class StoreProductRepository {
         productId: doc.productId,
         sellingPrice: toDecimalString(doc.sellingPrice),
         availability: doc.availability,
+        inStock: Boolean(doc.inStock),
         isFeatured: doc.isFeatured,
+        ...(doc.product && {
+          product: {
+            _id: doc.product._id,
+            name: doc.product.name,
+            slug: doc.product.slug,
+            ...(doc.product.description !== undefined && {
+              description: doc.product.description,
+            }),
+            ...(doc.product.brand !== undefined && {
+              brand: doc.product.brand,
+            }),
+            unit: doc.product.unit,
+            images: doc.product.images ?? [],
+            categoryId: doc.product.categoryId,
+          },
+        }),
+        ...(doc.category && {
+          category: {
+            _id: doc.category._id,
+            name: doc.category.name,
+            slug: doc.category.slug,
+          },
+        }),
         createdAt: doc.createdAt,
         updatedAt: doc.updatedAt,
       })),

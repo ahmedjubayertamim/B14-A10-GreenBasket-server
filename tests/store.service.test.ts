@@ -61,6 +61,8 @@ describe("StoreService", () => {
     findById: ReturnType<typeof vi.fn>;
     findBySlug: ReturnType<typeof vi.fn>;
     findAll: ReturnType<typeof vi.fn>;
+    findAllPublic: ReturnType<typeof vi.fn>;
+    findPublicById: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
     delete: ReturnType<typeof vi.fn>;
   };
@@ -80,6 +82,13 @@ describe("StoreService", () => {
         page: 1,
         limit: 10,
       }),
+      findAllPublic: vi.fn().mockResolvedValue({
+        stores: [],
+        total: 0,
+        page: 1,
+        limit: 10,
+      }),
+      findPublicById: vi.fn().mockResolvedValue(null),
       update: vi.fn().mockResolvedValue({ ...sampleStore, name: "Updated" }),
       delete: vi.fn().mockResolvedValue(true),
     };

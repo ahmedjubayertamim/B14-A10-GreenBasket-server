@@ -14,7 +14,9 @@ import type {
   UpdateStoreDTO,
 } from "./store.validation.js";
 
-import type { StoreQuery } from "./store.types.js";
+import { isValidObjectId } from "../../utils/object-id.js";
+
+import type { PublicStoreQuery, StoreQuery } from "./store.types.js";
 
 const createServiceError = (
   message: string,
@@ -33,7 +35,14 @@ export class StoreService {
   constructor(
     private readonly storeRepository: Pick<
       StoreRepository,
-      "create" | "findById" | "findBySlug" | "findAll" | "update" | "delete"
+      | "create"
+      | "findById"
+      | "findBySlug"
+      | "findAll"
+      | "findAllPublic"
+      | "findPublicById"
+      | "update"
+      | "delete"
     > = defaultStoreRepository,
     private readonly managerRepository: Pick<
       StoreManagerRepository,
@@ -66,6 +75,24 @@ export class StoreService {
 
   async getAllStores(query: StoreQuery) {
     return this.storeRepository.findAll(query);
+  }
+
+  async getPublicStores(query: PublicStoreQuery = {}) {
+    return this.storeRepository.findAllPublic(query);
+  }
+
+  async getPublicStoreById(id: string) {
+    if (!isValidObjectId(id)) {
+      throw createServiceError("Invalid store id format", 400);
+    }
+
+    const store = await this.storeRepository.findPublicById(id);
+
+    if (!store) {
+      throw createServiceError("Store not found", 404);
+    }
+
+    return store;
   }
 
   async updateStore(id: string, data: UpdateStoreDTO) {

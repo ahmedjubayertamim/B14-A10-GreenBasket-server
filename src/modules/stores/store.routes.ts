@@ -12,6 +12,17 @@ import type { createAuth } from "../../config/auth.js";
 
 type AuthInstance = ReturnType<typeof createAuth>;
 
+// Public active-store discovery endpoints (no auth). Mounted at /api/stores
+// BEFORE admin store routes so /public and /public/:id never hit /:id.
+export const createStorePublicRoutes = () => {
+  const router = Router();
+
+  router.get("/public", storeController.getPublicStores);
+  router.get("/public/:id", storeController.getPublicStoreById);
+
+  return router;
+};
+
 export const createStoreRoutes = (auth: AuthInstance) => {
   const router = Router();
 

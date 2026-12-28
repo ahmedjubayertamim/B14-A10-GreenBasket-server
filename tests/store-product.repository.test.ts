@@ -9,7 +9,35 @@ import { isValidObjectId } from "../src/utils/object-id.js";
 const ASSIGNMENT_ID = "507f1f77bcf86cd799439011";
 const STORE_ID = "507f1f77bcf86cd799439012";
 const PRODUCT_ID = "507f1f77bcf86cd799439013";
+const CATEGORY_ID = "507f1f77bcf86cd799439014";
 const NOW = new Date("2026-01-01T00:00:00.000Z");
+
+const sampleCatalogueDoc = {
+  _id: ASSIGNMENT_ID,
+  storeId: STORE_ID,
+  productId: PRODUCT_ID,
+  sellingPrice: Decimal128.fromString("120.50"),
+  availability: "available" as const,
+  inStock: true,
+  isFeatured: true,
+  product: {
+    _id: PRODUCT_ID,
+    name: "Fresh Apples",
+    slug: "fresh-apples",
+    description: "Crisp red apples",
+    brand: "Farm",
+    unit: "kg" as const,
+    images: [{ url: "https://example.com/apple.jpg", isPrimary: true }],
+    categoryId: CATEGORY_ID,
+  },
+  category: {
+    _id: CATEGORY_ID,
+    name: "Fruits",
+    slug: "fruits",
+  },
+  createdAt: NOW,
+  updatedAt: NOW,
+};
 
 const sampleDocument: StoreProduct = {
   _id: ASSIGNMENT_ID,
@@ -32,7 +60,7 @@ const createMockCollection = () => {
   const sort = vi.fn().mockReturnValue({ skip });
 
   const aggregateToArray = vi.fn().mockResolvedValue([
-    { items: [sampleDocument], totalCount: [{ count: 1 }] },
+    { items: [sampleCatalogueDoc], totalCount: [{ count: 1 }] },
   ]);
   const aggregate = vi.fn().mockReturnValue({ toArray: aggregateToArray });
 
@@ -212,9 +240,12 @@ describe("StoreProductRepository", () => {
     });
   });
 
-  it("findCustomerCatalogue uses aggregation (lookup+active match+facet) and returns customer-safe decimals", async () => {
+  it("findCustomerCatalogue uses aggregation (lookup+active match+facet) and returns enriched customer-safe decimals with inStock", async () => {
     const result = await repo.findCustomerCatalogue({
       storeId: STORE_ID,
+      categoryId: CATEGORY_ID,
+      search: "  app(le)+  ",
+      sort: "price_asc",
       isFeatured: true,
       minPrice: "10.00",
       maxPrice: "200.99",
@@ -233,22 +264,55 @@ describe("StoreProductRepository", () => {
 
     expect(pipeline[1]).toEqual({ $lookup: { from: "products", localField: "productId", foreignField: "_id", as: "product" } });
     expect(pipeline[2]).toEqual({ $unwind: "$product" });
-    expect(pipeline[3]).toEqual({ $match: { "product.status": "active" } });
+    expect(pipeline[3]).toEqual({
+      $match: {
+        "product.status": "active",
+        "product.categoryId": CATEGORY_ID,
+        $or: [
+          { "product.name": { $regex: "app\\(le\\)\\+", $options: "i" } },
+          { "product.slug": { $regex: "app\\(le\\)\\+", $options: "i" } },
+          { "product.brand": { $regex: "app\\(le\\)\\+", $options: "i" } },
+          { "product.tags": { $regex: "app\\(le\\)\\+", $options: "i" } },
+        ],
+      },
+    });
     expect(pipeline[4]).toEqual({ $lookup: { from: "categories", localField: "product.categoryId", foreignField: "_id", as: "category" } });
     expect(pipeline[5]).toEqual({ $unwind: "$category" });
     expect(pipeline[6]).toEqual({ $match: { "category.status": "active" } });
-    expect(pipeline[7]).toEqual({ $sort: { createdAt: -1 } });
+    expect(pipeline[7]).toEqual({ $sort: { sellingPrice: 1, createdAt: -1 } });
 
     const facet = pipeline[8].$facet;
     expect(facet.items[0]).toEqual({ $skip: 5 });
     expect(facet.items[1]).toEqual({ $limit: 5 });
     // projection must not include internal/cost-inventory fields
-    expect(facet.items[2].$project.costPrice).toBeUndefined();
-    expect(facet.items[2].$project.stockQuantity).toBeUndefined();
-    expect(facet.items[2].$project.lowStockThreshold).toBeUndefined();
-    expect(facet.items[2].$project.sellingPrice).toBe(1);
-    expect(facet.items[2].$project.availability).toBe(1);
-    expect(facet.items[2].$project.isFeatured).toBe(1);
+    const project = facet.items[2].$project;
+    expect(project.costPrice).toBeUndefined();
+    expect(project.stockQuantity).toBeUndefined();
+    expect(project.lowStockThreshold).toBeUndefined();
+    expect(project.sellingPrice).toBe(1);
+    expect(project.availability).toBe(1);
+    expect(project.isFeatured).toBe(1);
+    expect(project.inStock).toEqual({
+      $and: [
+        { $eq: ["$availability", "available"] },
+        { $gt: ["$stockQuantity", Decimal128.fromString("0")] },
+      ],
+    });
+    expect(project.product).toEqual({
+      _id: "$product._id",
+      name: "$product.name",
+      slug: "$product.slug",
+      description: "$product.description",
+      brand: "$product.brand",
+      unit: "$product.unit",
+      images: "$product.images",
+      categoryId: "$product.categoryId",
+    });
+    expect(project.category).toEqual({
+      _id: "$category._id",
+      name: "$category.name",
+      slug: "$category.slug",
+    });
 
     expect(result.total).toBe(1);
     expect(result.page).toBe(2);
@@ -259,7 +323,31 @@ describe("StoreProductRepository", () => {
     expect(item).not.toHaveProperty("lowStockThreshold");
     expect(item.sellingPrice).toBe("120.50");
     expect(item.availability).toBe("available");
+    expect(item.inStock).toBe(true);
     expect(item.isFeatured).toBe(true);
+    expect(item.product).toEqual(sampleCatalogueDoc.product);
+    expect(item.category).toEqual(sampleCatalogueDoc.category);
+  });
+
+  it("findCustomerCatalogue supports all four sort modes and maps inStock=false accurately", async () => {
+    const cases = [
+      { sort: "newest" as const, expected: { createdAt: -1 } },
+      { sort: "price_asc" as const, expected: { sellingPrice: 1, createdAt: -1 } },
+      { sort: "price_desc" as const, expected: { sellingPrice: -1, createdAt: -1 } },
+      { sort: "name_asc" as const, expected: { "product.name": 1, createdAt: -1 } },
+    ];
+
+    for (const { sort, expected } of cases) {
+      mock.collection.aggregate.mockClear();
+      mock.cursor.aggregateToArray.mockResolvedValueOnce([
+        { items: [{ ...sampleCatalogueDoc, inStock: false }], totalCount: [{ count: 1 }] },
+      ]);
+
+      const res = await repo.findCustomerCatalogue({ storeId: STORE_ID, sort });
+      const pipeline = mock.collection.aggregate.mock.calls[0][0] as any[];
+      expect(pipeline[7]).toEqual({ $sort: expected });
+      expect(res.storeProducts[0]?.inStock).toBe(false);
+    }
   });
 
   it("findCustomerCatalogue excludes products in inactive or missing categories before pagination/count", async () => {
@@ -308,6 +396,11 @@ describe("StoreProductRepository", () => {
   it("findCustomerCatalogue returns empty result for invalid IDs without querying", async () => {
     const r = await repo.findCustomerCatalogue({ storeId: "bad" } as any);
     expect(r).toEqual({ storeProducts: [], total: 0, page: 1, limit: 10 });
+    const badCategory = await repo.findCustomerCatalogue({
+      storeId: STORE_ID,
+      categoryId: "bad-category",
+    });
+    expect(badCategory).toEqual({ storeProducts: [], total: 0, page: 1, limit: 10 });
     expect(mock.collection.aggregate).not.toHaveBeenCalled();
   });
 

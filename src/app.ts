@@ -10,7 +10,10 @@ import type { createAuth } from "./config/auth.js";
 import { env } from "./config/env.js";
 
 import healthRoutes from "./routes/health.route.js";
-import { createStoreRoutes } from "./modules/stores/store.routes.js";
+import {
+  createStorePublicRoutes,
+  createStoreRoutes,
+} from "./modules/stores/store.routes.js";
 import { createStoreManagerRoutes } from "./modules/store-managers/store-manager.routes.js";
 import {
   createProductRoutes,
@@ -77,7 +80,8 @@ export const createApp = (auth?: AuthInstance) => {
   // Public category catalogue (active categories only, no auth).
   app.use("/api/categories", createCategoryPublicRoutes());
 
-  // Public store catalogue (no auth). Mounted before admin store routes.
+  // Public store discovery & catalogue (no auth). Mounted before admin store routes.
+  app.use("/api/stores", createStorePublicRoutes());
   app.use("/api/stores", createStoreCatalogueRoutes());
 
   // Store management routes (Admin only)

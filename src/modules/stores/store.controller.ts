@@ -5,6 +5,7 @@ import { storeService } from "./store.service.js";
 
 import {
   createStoreSchema,
+  publicStoreQuerySchema,
   storeIdParamSchema,
   storeQuerySchema,
   updateStoreSchema,
@@ -51,6 +52,52 @@ export class StoreController {
           limit: result.limit,
           totalPages: Math.ceil(result.total / result.limit),
         },
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  getPublicStores = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const query = publicStoreQuerySchema.parse(req.query);
+
+      const result = await storeService.getPublicStores(query);
+
+      res.status(200).json({
+        success: true,
+        message: "Stores retrieved successfully",
+        data: result.stores,
+        pagination: {
+          total: result.total,
+          page: result.page,
+          limit: result.limit,
+          totalPages: Math.ceil(result.total / result.limit),
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  getPublicStoreById = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const { id } = storeIdParamSchema.parse(req.params);
+
+      const store = await storeService.getPublicStoreById(id);
+
+      res.status(200).json({
+        success: true,
+        message: "Store retrieved successfully",
+        data: store,
       });
     } catch (error) {
       next(error);

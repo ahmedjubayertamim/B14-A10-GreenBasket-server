@@ -2,8 +2,10 @@ import { describe, it, expect } from "vitest";
 import { Decimal128 } from "mongodb";
 
 import {
+  CUSTOMER_CATALOGUE_SORTS,
   PRODUCT_AVAILABILITIES,
   createStoreProductSchema,
+  customerCatalogueQuerySchema,
   storeProductParamSchema,
   storeProductQuerySchema,
   updateStoreProductSchema,
@@ -375,6 +377,64 @@ describe("StoreProduct validation schemas", () => {
       expect(
         storeProductQuerySchema.safeParse({
           unknownFilter: "1",
+        }).success
+      ).toBe(false);
+    });
+  });
+
+  describe("customerCatalogueQuerySchema", () => {
+    it("should accept search, categoryId, supported sorts, and price filters", () => {
+      const CATEGORY_ID = "507f1f77bcf86cd799439014";
+      for (const sort of CUSTOMER_CATALOGUE_SORTS) {
+        const result = customerCatalogueQuerySchema.parse({
+          storeId: VALID_STORE_ID,
+          productId: VALID_PRODUCT_ID,
+          categoryId: CATEGORY_ID,
+          search: "  apple  ",
+          sort,
+          isFeatured: "true",
+          minPrice: "10.00",
+          maxPrice: "50.00",
+          page: "2",
+          limit: "20",
+        });
+
+        expect(result).toEqual({
+          storeId: VALID_STORE_ID,
+          productId: VALID_PRODUCT_ID,
+          categoryId: CATEGORY_ID,
+          search: "apple",
+          sort,
+          isFeatured: true,
+          minPrice: "10.00",
+          maxPrice: "50.00",
+          page: 2,
+          limit: 20,
+        });
+      }
+    });
+
+    it("should reject invalid sort, invalid categoryId, inverted price range, and unknown keys", () => {
+      expect(
+        customerCatalogueQuerySchema.safeParse({ sort: "popular" }).success
+      ).toBe(false);
+      expect(
+        customerCatalogueQuerySchema.safeParse({ categoryId: "bad-id" }).success
+      ).toBe(false);
+      expect(
+        customerCatalogueQuerySchema.safeParse({
+          minPrice: "30.00",
+          maxPrice: "20.00",
+        }).success
+      ).toBe(false);
+      expect(
+        customerCatalogueQuerySchema.safeParse({
+          availability: "out_of_stock",
+        }).success
+      ).toBe(false);
+      expect(
+        customerCatalogueQuerySchema.safeParse({
+          unknown: "1",
         }).success
       ).toBe(false);
     });

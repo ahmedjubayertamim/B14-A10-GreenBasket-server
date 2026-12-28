@@ -1,4 +1,5 @@
-﻿import { runExclusive } from "../../utils/keyed-lock.js";
+﻿import { compareDecimals } from "../../utils/decimal.js";
+import { runExclusive } from "../../utils/keyed-lock.js";
 import { isValidObjectId } from "../../utils/object-id.js";
 
 import {
@@ -22,8 +23,11 @@ import {
 import {
   StoreProductRepository,
   storeProductRepository as defaultStoreProductRepository,
+  type CustomerCatalogueSort,
   type StoreProductRecord,
   type StoreProductRecordListResult,
+  type PublicCategorySummary,
+  type PublicProductSummary,
   type PublicStoreProductRecord,
   type PublicStoreProductRecordListResult,
 } from "./store-product.repository.js";
@@ -115,20 +119,54 @@ export type PublicStoreProductListResult = PublicStoreProductRecordListResult;
 
 export interface CustomerStoreProductQuery extends StoreProductQuery {
   storeId: string;
+  categoryId?: string;
+  search?: string;
+  sort?: CustomerCatalogueSort;
 }
 
-const toPublicStoreProduct = (
-  record: StoreProductRecord | PublicStoreProductRecord
-): PublicStoreProduct => ({
-  _id: record._id,
-  storeId: record.storeId,
-  productId: record.productId,
-  sellingPrice: record.sellingPrice,
-  availability: record.availability,
-  isFeatured: record.isFeatured,
-  createdAt: record.createdAt,
-  updatedAt: record.updatedAt,
+const toPublicProductSummary = (product: Product): PublicProductSummary => ({
+  _id: product._id,
+  name: product.name,
+  slug: product.slug,
+  ...(product.description !== undefined && {
+    description: product.description,
+  }),
+  ...(product.brand !== undefined && { brand: product.brand }),
+  unit: product.unit,
+  images: product.images ?? [],
+  categoryId: product.categoryId,
 });
+
+const toPublicStoreProduct = (
+  record: StoreProductRecord | PublicStoreProductRecord,
+  product?: PublicProductSummary,
+  category?: PublicCategorySummary
+): PublicStoreProduct => {
+  const inStock =
+    "inStock" in record
+      ? record.inStock
+      : record.availability === "available" &&
+        compareDecimals(record.stockQuantity, "0") > 0;
+
+  const resolvedProduct =
+    product ?? ("product" in record ? record.product : undefined);
+  const resolvedCategory =
+    category ?? ("category" in record ? record.category : undefined);
+
+  return {
+    _id: record._id,
+    storeId: record.storeId,
+    productId: record.productId,
+    sellingPrice: record.sellingPrice,
+    availability: record.availability,
+    inStock,
+    isFeatured: record.isFeatured,
+    ...(resolvedProduct !== undefined && { product: resolvedProduct }),
+    ...(resolvedCategory !== undefined && { category: resolvedCategory }),
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+};
 
 export class ProductService {
   constructor(
@@ -879,15 +917,21 @@ export class ProductService {
     if (query.productId) {
       assertValidObjectId(query.productId, "productId");
     }
+    if (query.categoryId) {
+      assertValidObjectId(query.categoryId, "categoryId");
+    }
 
     // Customer catalogue is only exposed for active stores.
     await this.getActiveStoreOrThrow(query.storeId);
 
-    // Repository aggregation enforces: availability=available + product.status=active,
-    // applies filters, then paginates and counts from the same filtered dataset.
+    // Repository aggregation enforces: availability=available + product.status=active
+    // + category.status=active, applies filters/sort, then paginates and counts.
     const result = await this.storeProductRepository.findCustomerCatalogue({
       storeId: query.storeId,
       ...(query.productId !== undefined && { productId: query.productId }),
+      ...(query.categoryId !== undefined && { categoryId: query.categoryId }),
+      ...(query.search !== undefined && { search: query.search }),
+      ...(query.sort !== undefined && { sort: query.sort }),
       ...(query.isFeatured !== undefined && { isFeatured: query.isFeatured }),
       ...(query.minPrice !== undefined && { minPrice: query.minPrice }),
       ...(query.maxPrice !== undefined && { maxPrice: query.maxPrice }),
@@ -896,7 +940,9 @@ export class ProductService {
     });
 
     return {
-      storeProducts: result.storeProducts.map(toPublicStoreProduct),
+      storeProducts: result.storeProducts.map((record) =>
+        toPublicStoreProduct(record)
+      ),
       total: result.total,
       page: result.page,
       limit: result.limit,
@@ -930,7 +976,15 @@ export class ProductService {
       throw createServiceError("Product is not available in this store", 404);
     }
 
-    return toPublicStoreProduct(assignment);
+    return toPublicStoreProduct(
+      assignment,
+      toPublicProductSummary(product),
+      {
+        _id: category._id,
+        name: category.name,
+        slug: category.slug,
+      }
+    );
   }
 }
 
