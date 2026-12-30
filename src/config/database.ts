@@ -4,6 +4,8 @@ import { env } from "./env.js";
 
 let client: MongoClient | null = null;
 let database: Db | null = null;
+let connectingPromise: Promise<Db> | null = null;
+let indexesInitialized = false;
 
 /**
  * Validates existing category data before creating the unique slug index so
@@ -265,6 +267,29 @@ export const initializeIndexes = async (db: Db): Promise<void> => {
     }
   );
 
+  // Payments: prevent duplicate transaction IDs and optimize order/customer lookups
+  await db.collection("payments").createIndex(
+    { transactionId: 1 },
+    {
+      unique: true,
+      name: "unique_payment_transaction_id",
+    }
+  );
+
+  await db.collection("payments").createIndex(
+    { orderId: 1, createdAt: -1 },
+    {
+      name: "payment_order_createdAt_idx",
+    }
+  );
+
+  await db.collection("payments").createIndex(
+    { customerId: 1, createdAt: -1 },
+    {
+      name: "payment_customer_createdAt_idx",
+    }
+  );
+
   console.log("Database indexes initialized");
 };
 
@@ -273,50 +298,64 @@ export const connectDatabase = async (): Promise<Db> => {
     return database;
   }
 
+  // Deduplicate concurrent cold-start calls so serverless instances open at most one pool.
+  if (connectingPromise) {
+    return connectingPromise;
+  }
+
   if (!env.MONGODB_URI) {
     throw new Error("MONGODB_URI is not configured");
   }
 
   const mongoClient = new MongoClient(env.MONGODB_URI, {
-    maxPoolSize: 10,
+    maxPoolSize: 5,
     minPoolSize: 0,
     serverSelectionTimeoutMS: 10000,
     connectTimeoutMS: 10000,
   });
 
-  try {
-    await mongoClient.connect();
-
-    const db = mongoClient.db(env.MONGODB_DB_NAME);
-
-    await db.command({ ping: 1 });
-
-    // Read-only topology diagnostic. The guard architecture uses
-    // single-document atomic updates and works on both standalone and replica
-    // set deployments; transactions are neither required nor assumed.
+  connectingPromise = (async () => {
     try {
-      const hello = await db.command({ hello: 1 });
-      console.log(
-        `MongoDB topology: ${hello.setName ? `replica set "${hello.setName}"` : "standalone"}`
-      );
-    } catch {
-      console.log("MongoDB topology: unavailable (continuing without transactions)");
+      await mongoClient.connect();
+
+      const db = mongoClient.db(env.MONGODB_DB_NAME);
+
+      await db.command({ ping: 1 });
+
+      // Read-only topology diagnostic. The guard architecture uses
+      // single-document atomic updates and works on both standalone and replica
+      // set deployments; transactions are neither required nor assumed.
+      try {
+        const hello = await db.command({ hello: 1 });
+        console.log(
+          `MongoDB topology: ${hello.setName ? `replica set "${hello.setName}"` : "standalone"}`
+        );
+      } catch {
+        console.log("MongoDB topology: unavailable (continuing without transactions)");
+      }
+
+      // Initialize indexes once per runtime instance before accepting API requests.
+      if (!indexesInitialized) {
+        await initializeIndexes(db);
+        indexesInitialized = true;
+      }
+
+      client = mongoClient;
+      database = db;
+
+      console.log("MongoDB connected successfully");
+      console.log(`Database: ${env.MONGODB_DB_NAME}`);
+
+      return db;
+    } catch (error) {
+      await mongoClient.close().catch(() => {});
+      throw error;
+    } finally {
+      connectingPromise = null;
     }
+  })();
 
-    // Initialize indexes before accepting API requests
-    await initializeIndexes(db);
-
-    client = mongoClient;
-    database = db;
-
-    console.log("MongoDB connected successfully");
-    console.log(`Database: ${env.MONGODB_DB_NAME}`);
-
-    return db;
-  } catch (error) {
-    await mongoClient.close();
-    throw error;
-  }
+  return connectingPromise;
 };
 
 export const getDatabase = (): Db => {
@@ -336,6 +375,8 @@ export const disconnectDatabase = async (): Promise<void> => {
     await client.close();
     client = null;
     database = null;
+    connectingPromise = null;
+    indexesInitialized = false;
 
     console.log("MongoDB disconnected");
   }

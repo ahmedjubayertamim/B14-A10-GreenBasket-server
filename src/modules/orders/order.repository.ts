@@ -1,4 +1,4 @@
-import type { Collection, Document, Filter } from "mongodb";
+import type { ClientSession, Collection, Document, Filter } from "mongodb";
 
 import { getDatabase } from "../../config/database.js";
 import { isValidObjectId } from "../../utils/object-id.js";
@@ -11,6 +11,7 @@ import type {
   OrderQuery,
   OrderStatus,
   OrderView,
+  PaymentStatus,
   StoreOrderDocument,
   StoreOrderListResult,
   StoreOrderQuery,
@@ -122,12 +123,18 @@ export class OrderRepository {
     return order;
   }
 
-  async findById(id: string): Promise<OrderDocument | null> {
+  async findById(
+    id: string,
+    session?: ClientSession
+  ): Promise<OrderDocument | null> {
     if (!isValidObjectId(id)) {
       return null;
     }
 
-    return getCollection().findOne({ _id: id } as Filter<OrderDocument>);
+    return getCollection().findOne(
+      { _id: id } as Filter<OrderDocument>,
+      { ...(session !== undefined && { session }) }
+    );
   }
 
   async findByCustomerAndIdempotencyKey(
@@ -345,6 +352,84 @@ export class OrderRepository {
         $inc: { version: 1 },
       },
       { returnDocument: "after" }
+    );
+  }
+
+  /**
+   * Optimistically updates an order's payment fields only if `version` still
+   * matches `expectedVersion`. Optionally runs inside a MongoDB transaction
+   * session when supported by the deployment.
+   */
+  async updatePaymentStatusCas(
+    orderId: string,
+    expectedVersion: number,
+    patch: {
+      paymentStatus: PaymentStatus;
+      paymentRef?: string | null;
+    },
+    session?: ClientSession
+  ): Promise<OrderDocument | null> {
+    if (
+      !isValidObjectId(orderId) ||
+      !Number.isInteger(expectedVersion) ||
+      expectedVersion < 0
+    ) {
+      return null;
+    }
+
+    const $set: Partial<OrderDocument> = {
+      paymentStatus: patch.paymentStatus,
+      updatedAt: new Date(),
+      ...(patch.paymentRef !== undefined && { paymentRef: patch.paymentRef }),
+    };
+
+    return getCollection().findOneAndUpdate(
+      {
+        _id: orderId,
+        version: expectedVersion,
+      } as Filter<OrderDocument>,
+      {
+        $set,
+        $inc: { version: 1 },
+      },
+      {
+        returnDocument: "after",
+        ...(session !== undefined && { session }),
+      }
+    );
+  }
+
+  /**
+   * Atomically settles an order as `paid` ONLY if it is not already paid.
+   * Guarantees at the MongoDB level that at most one transactionId can ever
+   * settle an order, even under concurrent callbacks for multiple sessions.
+   */
+  async settleOrderPaymentIfUnpaid(
+    orderId: string,
+    transactionId: string,
+    session?: ClientSession
+  ): Promise<OrderDocument | null> {
+    if (!isValidObjectId(orderId) || !transactionId.trim()) {
+      return null;
+    }
+
+    return getCollection().findOneAndUpdate(
+      {
+        _id: orderId,
+        paymentStatus: { $ne: "paid" },
+      } as Filter<OrderDocument>,
+      {
+        $set: {
+          paymentStatus: "paid",
+          paymentRef: transactionId.trim(),
+          updatedAt: new Date(),
+        },
+        $inc: { version: 1 },
+      },
+      {
+        returnDocument: "after",
+        ...(session !== undefined && { session }),
+      }
     );
   }
 }

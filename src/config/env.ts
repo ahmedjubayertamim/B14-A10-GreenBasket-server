@@ -22,6 +22,35 @@ const envSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional(),
 
   GOOGLE_CLIENT_SECRET: z.string().optional(),
+
+  SSLCOMMERZ_STORE_ID: z.string().min(1).optional(),
+
+  SSLCOMMERZ_STORE_PASSWORD: z.string().min(1).optional(),
+
+  SSLCOMMERZ_IS_LIVE: z
+    .preprocess(
+      (value) => {
+        if (typeof value === "boolean") return value;
+        if (typeof value === "string") {
+          const normalized = value.trim().toLowerCase();
+          if (normalized === "true" || normalized === "1") return true;
+          if (normalized === "false" || normalized === "0" || normalized === "") {
+            return false;
+          }
+        }
+        return value;
+      },
+      z.boolean()
+    )
+    .default(false),
+
+  SSLCOMMERZ_SUCCESS_URL: z.url().optional(),
+
+  SSLCOMMERZ_FAIL_URL: z.url().optional(),
+
+  SSLCOMMERZ_CANCEL_URL: z.url().optional(),
+
+  SSLCOMMERZ_IPN_URL: z.url().optional(),
 });
 
 const result = envSchema.safeParse(process.env);

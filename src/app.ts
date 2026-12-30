@@ -28,6 +28,7 @@ import {
 import { createCartRoutes } from "./modules/cart/cart.routes.js";
 import { createCustomerRoutes } from "./modules/customers/customer.routes.js";
 import { createOrderRoutes } from "./modules/orders/order.routes.js";
+import { createPaymentRoutes } from "./modules/payments/payment.routes.js";
 
 import {
   requireAuth,
@@ -43,6 +44,12 @@ type AuthInstance = ReturnType<typeof createAuth>;
 
 export const createApp = (auth?: AuthInstance) => {
   const app = express();
+
+  // Trust the first reverse-proxy hop in production so rate limiting and
+  // client IP checks work accurately behind Render/Railway/Nginx/Cloudflare.
+  if (env.NODE_ENV === "production") {
+    app.set("trust proxy", 1);
+  }
 
   // Security middleware
   app.use(helmet());
@@ -62,7 +69,7 @@ export const createApp = (auth?: AuthInstance) => {
 
   // Request parsers
   app.use(express.json({ limit: "1mb" }));
-  app.use(express.urlencoded({ extended: true }));
+  app.use(express.urlencoded({ extended: true, limit: "1mb" }));
   app.use(cookieParser());
 
   // Root route
@@ -124,6 +131,9 @@ export const createApp = (auth?: AuthInstance) => {
   if (auth) {
     app.use("/api/orders", createOrderRoutes(auth));
   }
+
+  // Payment gateway routes (SSLCommerz init, order payment lookup, callbacks & IPN)
+  app.use("/api/payments", createPaymentRoutes(auth));
 
   // Protected routes
   if (auth) {
