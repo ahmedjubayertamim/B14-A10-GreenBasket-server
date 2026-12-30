@@ -47,9 +47,9 @@ type AuthInstance = ReturnType<typeof createAuth>;
 export const createApp = (auth?: AuthInstance) => {
   const app = express();
 
-  // Trust the first reverse-proxy hop in production so rate limiting and
-  // client IP checks work accurately behind Render/Railway/Nginx/Cloudflare.
-  if (env.NODE_ENV === "production") {
+  // Trust the first reverse-proxy hop in production / Vercel so rate limiting
+  // and client IP checks work accurately behind reverse proxies.
+  if (env.NODE_ENV === "production" || process.env.VERCEL === "1") {
     app.set("trust proxy", 1);
   }
 

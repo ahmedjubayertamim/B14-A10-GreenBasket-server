@@ -19,6 +19,10 @@ export const createAuth = (db: Db, client: MongoClient) => {
   const googleClientId = env.GOOGLE_CLIENT_ID?.trim();
   const googleClientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
   const googleEnabled = Boolean(googleClientId && googleClientSecret);
+  const isCrossOriginProd =
+    env.NODE_ENV === "production" ||
+    process.env.VERCEL === "1" ||
+    env.BETTER_AUTH_URL.startsWith("https://");
 
   return betterAuth({
     database: mongodbAdapter(db, {
@@ -33,13 +37,13 @@ export const createAuth = (db: Db, client: MongoClient) => {
 
     advanced: {
       // Cross-origin Vercel deployments (*.vercel.app is on the Public Suffix
-      // List) require SameSite=None + Secure + HttpOnly cookies in production
+      // List) require SameSite=None + Secure + HttpOnly cookies over HTTPS
       // so credentialed browser requests and page refreshes preserve sessions.
-      useSecureCookies: env.NODE_ENV === "production",
+      useSecureCookies: isCrossOriginProd,
       defaultCookieAttributes: {
         httpOnly: true,
-        secure: env.NODE_ENV === "production",
-        sameSite: env.NODE_ENV === "production" ? "none" : "lax",
+        secure: isCrossOriginProd,
+        sameSite: isCrossOriginProd ? "none" : "lax",
       },
     },
 
