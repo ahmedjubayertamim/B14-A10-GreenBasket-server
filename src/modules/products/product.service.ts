@@ -1,6 +1,8 @@
-﻿import { compareDecimals } from "../../utils/decimal.js";
+import { compareDecimals } from "../../utils/decimal.js";
 import { runExclusive } from "../../utils/keyed-lock.js";
 import { isValidObjectId } from "../../utils/object-id.js";
+import { hasRole } from "../../utils/roles.js";
+import { assertActiveManagerStore } from "../../utils/store-status.js";
 
 import {
   CategoryRepository,
@@ -215,7 +217,7 @@ export class ProductService {
   ) {}
 
   private assertAdmin(actor: ProductActor): void {
-    if (actor.role !== "admin") {
+    if (!hasRole(actor.role, ["admin"])) {
       throw createServiceError(
         "You do not have permission to manage the global product catalogue",
         403
@@ -224,7 +226,7 @@ export class ProductService {
   }
 
   private assertManagementActor(actor: ProductActor): void {
-    if (actor.role !== "admin" && actor.role !== "store_manager") {
+    if (!hasRole(actor.role, ["admin", "store_manager"])) {
       throw createServiceError(
         "You do not have permission to access this resource",
         403
@@ -238,11 +240,11 @@ export class ProductService {
   ): void {
     assertValidObjectId(storeId, "storeId");
 
-    if (actor.role === "admin") {
+    if (hasRole(actor.role, ["admin"])) {
       return;
     }
 
-    if (actor.role === "store_manager") {
+    if (hasRole(actor.role, ["store_manager"])) {
       if (!actor.storeId || typeof actor.storeId !== "string") {
         throw createServiceError(
           "Store manager store assignment is missing",
@@ -270,7 +272,7 @@ export class ProductService {
     actor: ProductActor,
     requestedStoreId: string | undefined
   ): string {
-    if (actor.role === "admin") {
+    if (hasRole(actor.role, ["admin"])) {
       if (!requestedStoreId) {
         throw createServiceError("storeId is required", 400);
       }
@@ -278,7 +280,7 @@ export class ProductService {
       return requestedStoreId;
     }
 
-    if (actor.role === "store_manager") {
+    if (hasRole(actor.role, ["store_manager"])) {
       if (!actor.storeId || typeof actor.storeId !== "string") {
         throw createServiceError(
           "Store manager store assignment is missing",
@@ -353,6 +355,21 @@ export class ProductService {
       // Hide inactive/suspended stores from customer catalogue.
       throw createServiceError("Store not found", 404);
     }
+    return store;
+  }
+
+  private async getStoreForManagement(
+    actor: ProductActor,
+    storeId: string
+  ) {
+    const store = await this.getStoreOrThrow(storeId);
+
+    // Admins may still inspect/maintain stores that are inactive or suspended;
+    // managers are restricted to active stores at all times.
+    if (hasRole(actor.role, ["store_manager"]) && !hasRole(actor.role, ["admin"])) {
+      assertActiveManagerStore(store);
+    }
+
     return store;
   }
 
@@ -674,7 +691,7 @@ export class ProductService {
     const storeId = this.resolveStoreIdForActor(actor, data.storeId);
     assertValidObjectId(data.productId, "productId");
 
-    await this.getStoreOrThrow(storeId);
+    await this.getStoreForManagement(actor, storeId);
 
     const product = await this.getProductOrThrow(data.productId);
     if (product.status !== "active") {
@@ -714,7 +731,7 @@ export class ProductService {
     this.assertCanManageStore(actor, storeId);
     assertValidObjectId(productId, "productId");
 
-    await this.getStoreOrThrow(storeId);
+    await this.getStoreForManagement(actor, storeId);
 
     const assignment = await this.storeProductRepository.findByStoreAndProduct(
       storeId,
@@ -740,7 +757,7 @@ export class ProductService {
       assertValidObjectId(query.productId, "productId");
     }
 
-    await this.getStoreOrThrow(effectiveStoreId);
+    await this.getStoreForManagement(actor, effectiveStoreId);
 
     return this.storeProductRepository.findAll({
       ...query,
@@ -761,13 +778,14 @@ export class ProductService {
     }
 
     // Avoid leaking assignment existence across stores for store managers.
-    if (actor.role === "store_manager") {
+    if (hasRole(actor.role, ["store_manager"]) && !hasRole(actor.role, ["admin"])) {
       if (!actor.storeId || typeof actor.storeId !== "string") {
         throw createServiceError("Store manager store assignment is missing", 403);
       }
       if (assignment.storeId !== actor.storeId) {
         throw createServiceError("Store product assignment not found", 404);
       }
+      await this.getStoreForManagement(actor, assignment.storeId);
     } else {
       this.assertCanManageStore(actor, assignment.storeId);
     }

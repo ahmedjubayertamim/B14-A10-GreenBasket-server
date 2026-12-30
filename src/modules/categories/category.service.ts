@@ -1,5 +1,6 @@
-﻿import { runExclusive } from "../../utils/keyed-lock.js";
+import { runExclusive } from "../../utils/keyed-lock.js";
 import { isValidObjectId } from "../../utils/object-id.js";
+import { hasRole } from "../../utils/roles.js";
 
 import {
   CategoryRepository,
@@ -91,7 +92,7 @@ export class CategoryService {
   ) {}
 
   private assertAdmin(actor: CategoryActor): void {
-    if (actor.role !== "admin") {
+    if (!hasRole(actor.role, ["admin"])) {
       throw createServiceError(
         "You do not have permission to manage categories",
         403

@@ -1,5 +1,9 @@
 
 import type { createAuth } from "../../config/auth.js";
+import { runExclusive } from "../../utils/keyed-lock.js";
+import { normalizeObjectId } from "../../utils/object-id.js";
+import { hasRole, isSingleRole } from "../../utils/roles.js";
+import { storeLockKey } from "../../utils/store-status.js";
 
 import {
   StoreRepository,
@@ -98,7 +102,7 @@ const toManager = (record: ManagerRecord): Manager => {
     name: record.name,
     email: record.email,
     role: MANAGER_ROLE,
-    storeId: record.storeId ?? null,
+    storeId: record.storeId ? normalizeObjectId(record.storeId) : null,
     status,
     createdAt: new Date(record.createdAt),
     updatedAt: new Date(record.updatedAt),
@@ -109,16 +113,17 @@ const toManagerRecord = (
   user: CreatedManagerUser,
   expectedStoreId: string
 ): ManagerRecord => {
-  const roles = (user.role ?? "")
-    .split(",")
-    .map((role) => role.trim());
-
-  if (!roles.includes(MANAGER_ROLE)) {
+  if (!hasRole(user.role, [MANAGER_ROLE])) {
     throw createServiceError("Unable to create manager account", 500);
   }
 
+  const storeId = normalizeObjectId(expectedStoreId);
+
   // Verify Better Auth persisted the server-assigned custom field.
-  if (user.storeId !== expectedStoreId) {
+  if (
+    typeof user.storeId !== "string" ||
+    normalizeObjectId(user.storeId) !== storeId
+  ) {
     throw createServiceError(
       "Unable to assign manager to the selected store",
       500
@@ -130,7 +135,7 @@ const toManagerRecord = (
     name: user.name,
     email: user.email,
     role: MANAGER_ROLE,
-    storeId: expectedStoreId,
+    storeId,
     banned: Boolean(user.banned),
     banReason: null,
     banExpires: null,
@@ -140,7 +145,7 @@ const toManagerRecord = (
 };
 
 const assertAdmin = (actor: ManagerActor): void => {
-  if (actor.role !== "admin") {
+  if (!hasRole(actor.role, ["admin"])) {
     throw createServiceError(
       "You do not have permission to access this resource",
       403
@@ -148,14 +153,8 @@ const assertAdmin = (actor: ManagerActor): void => {
   }
 };
 
-const isStoreManagerOnly = (role?: string): boolean => {
-  const roles = (role ?? "")
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean);
-
-  return roles.length === 1 && roles[0] === MANAGER_ROLE;
-};
+const isStoreManagerOnly = (role?: string): boolean =>
+  isSingleRole(role, MANAGER_ROLE);
 
 const toLifecycleManagerRecord = (
   user: CreatedManagerUser,
@@ -171,7 +170,7 @@ const toLifecycleManagerRecord = (
     name: user.name,
     email: user.email,
     role: MANAGER_ROLE,
-    storeId,
+    storeId: storeId ? normalizeObjectId(storeId) : undefined,
     banned: Boolean(user.banned),
     banReason: null,
     banExpires: null,
@@ -193,63 +192,129 @@ export class StoreManagerService {
     > = defaultStoreRepository
   ) {}
 
-  async createManager(
-    data: CreateManagerDTO,
+  private async rollbackCreatedManager(
+    userId: string,
     headers: Headers
-  ): Promise<Manager> {
-    const store = await this.storeRepository.findById(data.storeId);
-
-    if (!store) {
-      throw createServiceError("Store not found", 404);
+  ): Promise<void> {
+    if (typeof this.auth.api.removeUser !== "function") {
+      return;
     }
-
-    if (store.status !== "active") {
-      throw createServiceError(
-        "Cannot assign a manager to an inactive or suspended store",
-        400
-      );
-    }
-
-    const email = data.email.trim().toLowerCase();
-
-    const existingManager = await this.managerRepository.findByEmail(
-      email
-    );
-
-    if (existingManager) {
-      throw createServiceError(
-        "A manager with this email already exists",
-        409
-      );
-    }
-
-    let created: { user: CreatedManagerUser };
 
     try {
-      // Role and storeId are always constructed server-side and never taken
-      // from privileged client input. Better Auth hashes the password.
-      created = await this.auth.api.createUser({
+      await this.auth.api.removeUser({ body: { userId }, headers });
+    } catch (error) {
+      console.error(
+        `Failed to roll back manager account ${userId} after store became unavailable`,
+        error
+      );
+    }
+  }
+
+  private async rollbackReassignment(
+    userId: string,
+    previousStoreId: string | undefined,
+    headers: Headers
+  ): Promise<void> {
+    if (!previousStoreId) {
+      return;
+    }
+
+    const canonicalStoreId = normalizeObjectId(previousStoreId);
+
+    try {
+      await this.auth.api.adminUpdateUser({
         body: {
-          name: data.name,
-          email,
-          password: data.password,
-          role: MANAGER_ROLE,
-          data: { storeId: data.storeId },
+          userId,
+          data: { storeId: canonicalStoreId },
         },
         headers,
       });
     } catch (error) {
-      if (isDuplicateEmailError(error)) {
+      console.error(
+        `Failed to restore previous store assignment for manager ${userId}`,
+        error
+      );
+    }
+  }
+
+  async createManager(
+    data: CreateManagerDTO,
+    headers: Headers
+  ): Promise<Manager> {
+    const storeId = normalizeObjectId(data.storeId);
+
+    return runExclusive(storeLockKey(storeId), async () => {
+      const store = await this.storeRepository.findById(storeId);
+
+      if (!store) {
+        throw createServiceError("Store not found", 404);
+      }
+
+      if (store.status !== "active") {
         throw createServiceError(
-          "An account with this email already exists",
+          "Cannot assign a manager to an inactive or suspended store",
+          400
+        );
+      }
+
+      const email = data.email.trim().toLowerCase();
+
+      const existingManager = await this.managerRepository.findByEmail(
+        email
+      );
+
+      if (existingManager) {
+        throw createServiceError(
+          "A manager with this email already exists",
           409
         );
       }
 
-      throw error;
-    }
+      let created: { user: CreatedManagerUser };
 
-    return toManager(toManagerRecord(created.user, data.storeId));
+      try {
+        // Role and storeId are always constructed server-side and never taken
+        // from privileged client input. Better Auth hashes the password.
+        created = await this.auth.api.createUser({
+          body: {
+            name: data.name,
+            email,
+            password: data.password,
+            role: MANAGER_ROLE,
+            data: { storeId },
+          },
+          headers,
+        });
+      } catch (error) {
+        if (isDuplicateEmailError(error)) {
+          throw createServiceError(
+            "An account with this email already exists",
+            409
+          );
+        }
+
+        throw error;
+      }
+
+      const manager = toManager(toManagerRecord(created.user, storeId));
+
+      // Re-verify after the Better Auth write: a concurrent store deletion or
+      // deactivation must not leave a manager assigned to an unavailable store.
+      const latestStore = await this.storeRepository.findById(storeId);
+
+      if (!latestStore || latestStore.status !== "active") {
+        await this.rollbackCreatedManager(created.user.id, headers);
+
+        throw createServiceError(
+          !latestStore
+            ? "Store no longer exists"
+            : "Cannot assign a manager to an inactive or suspended store",
+          !latestStore ? 409 : 400
+        );
+      }
+
+      return manager;
+    });
   }
 
   async getManagers(
@@ -272,8 +337,8 @@ export class StoreManagerService {
     actor: ManagerActor,
     id: string
   ): Promise<Manager> {
-    const isAdmin = actor.role === "admin";
-    const isManager = actor.role === MANAGER_ROLE;
+    const isAdmin = hasRole(actor.role, ["admin"]);
+    const isManager = hasRole(actor.role, [MANAGER_ROLE]);
 
     if (!isAdmin && !isManager) {
       throw createServiceError(
@@ -284,7 +349,8 @@ export class StoreManagerService {
 
     // Store ownership checks remain separate from role checks: identity
     // comparison is the only basis for a manager's private profile access.
-    if (isManager && actor.id !== id) {
+    // ObjectId hex is case-insensitive, so normalize before comparing.
+    if (isManager && !isAdmin && normalizeObjectId(actor.id) !== normalizeObjectId(id)) {
       throw createServiceError(
         "You do not have permission to access another manager's information",
         403
@@ -301,7 +367,7 @@ export class StoreManagerService {
   }
 
   async getOwnProfile(actor: ManagerActor): Promise<Manager> {
-    if (actor.role !== MANAGER_ROLE) {
+    if (!isStoreManagerOnly(actor.role)) {
       throw createServiceError(
         "Only store managers can access this profile",
         403
@@ -323,62 +389,84 @@ export class StoreManagerService {
     data: ReassignManagerDTO,
     headers: Headers
   ): Promise<Manager> {
-    assertAdmin(actor);
+    const storeId = normalizeObjectId(data.storeId);
 
-    const existing = await this.managerRepository.findById(id);
+    return runExclusive(storeLockKey(storeId), async () => {
+      assertAdmin(actor);
 
-    if (!existing) {
-      throw createServiceError("Manager not found", 404);
-    }
+      const existing = await this.managerRepository.findById(id);
 
-    if (!isStoreManagerOnly(existing.role)) {
-      throw createServiceError(
-        "Only store manager accounts can be reassigned",
-        403
+      if (!existing) {
+        throw createServiceError("Manager not found", 404);
+      }
+
+      if (!isStoreManagerOnly(existing.role)) {
+        throw createServiceError(
+          "Only store manager accounts can be reassigned",
+          403
+        );
+      }
+
+      const store = await this.storeRepository.findById(storeId);
+
+      if (!store) {
+        throw createServiceError("Store not found", 404);
+      }
+
+      if (store.status !== "active") {
+        throw createServiceError(
+          "Cannot assign a manager to an inactive or suspended store",
+          400
+        );
+      }
+
+      // Only update storeId via Better Auth so hooks/validation apply and
+      // role or other sensitive account fields can never be modified here.
+      const updated = (await this.auth.api.adminUpdateUser({
+        body: {
+          userId: id,
+          data: { storeId },
+        },
+        headers,
+      })) as CreatedManagerUser | undefined;
+
+      if (!updated) {
+        throw createServiceError("Unable to reassign manager", 500);
+      }
+
+      if (
+        typeof updated.storeId !== "string" ||
+        normalizeObjectId(updated.storeId) !== storeId
+      ) {
+        throw createServiceError(
+          "Unable to assign manager to the selected store",
+          500
+        );
+      }
+
+      // Re-verify after the Better Auth write and restore the prior assignment
+      // if the destination store was deleted or deactivated concurrently.
+      const latestStore = await this.storeRepository.findById(storeId);
+
+      if (!latestStore || latestStore.status !== "active") {
+        await this.rollbackReassignment(id, existing.storeId, headers);
+
+        throw createServiceError(
+          !latestStore
+            ? "Store no longer exists"
+            : "Cannot assign a manager to an inactive or suspended store",
+          !latestStore ? 409 : 400
+        );
+      }
+
+      return toManager(
+        toLifecycleManagerRecord(
+          updated,
+          storeId,
+          "Unable to reassign manager"
+        )
       );
-    }
-
-    const store = await this.storeRepository.findById(data.storeId);
-
-    if (!store) {
-      throw createServiceError("Store not found", 404);
-    }
-
-    if (store.status !== "active") {
-      throw createServiceError(
-        "Cannot assign a manager to an inactive or suspended store",
-        400
-      );
-    }
-
-    // Only update storeId via Better Auth so hooks/validation apply and
-    // role or other sensitive account fields can never be modified here.
-    const updated = (await this.auth.api.adminUpdateUser({
-      body: {
-        userId: id,
-        data: { storeId: data.storeId },
-      },
-      headers,
-    })) as CreatedManagerUser | undefined;
-
-    if (!updated) {
-      throw createServiceError("Unable to reassign manager", 500);
-    }
-
-    if (updated.storeId !== data.storeId) {
-      throw createServiceError(
-        "Unable to assign manager to the selected store",
-        500
-      );
-    }
-
-    return toManager(
-      toLifecycleManagerRecord(
-        updated,
-        data.storeId,
-        "Unable to reassign manager"
-      )
-    );
+    });
   }
 
   async updateManagerStatus(
@@ -471,7 +559,7 @@ export class StoreManagerService {
   ): Promise<{ message: string }> {
     assertAdmin(actor);
 
-    if (actor.id === id) {
+    if (normalizeObjectId(actor.id) === normalizeObjectId(id)) {
       throw createServiceError(
         "You cannot delete your own account",
         400

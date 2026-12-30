@@ -14,7 +14,9 @@ import type {
   UpdateStoreDTO,
 } from "./store.validation.js";
 
+import { runExclusive } from "../../utils/keyed-lock.js";
 import { isValidObjectId } from "../../utils/object-id.js";
+import { storeLockKey } from "../../utils/store-status.js";
 
 import type { PublicStoreQuery, StoreQuery } from "./store.types.js";
 
@@ -96,49 +98,56 @@ export class StoreService {
   }
 
   async updateStore(id: string, data: UpdateStoreDTO) {
-    await this.getStoreById(id);
+    // Serialize status changes with manager assignment on the same store.
+    return runExclusive(storeLockKey(id), async () => {
+      await this.getStoreById(id);
 
-    if (data.slug) {
-      const existingStore = await this.storeRepository.findBySlug(data.slug);
+      if (data.slug) {
+        const existingStore = await this.storeRepository.findBySlug(data.slug);
 
-      if (existingStore && existingStore._id !== id) {
-        throw createServiceError(
-          "A store with this slug already exists",
-          409
-        );
+        if (existingStore && existingStore._id !== id) {
+          throw createServiceError(
+            "A store with this slug already exists",
+            409
+          );
+        }
       }
-    }
 
-    const updatedStore = await this.storeRepository.update(id, data);
+      const updatedStore = await this.storeRepository.update(id, data);
 
-    if (!updatedStore) {
-      throw createServiceError("Unable to update store", 500);
-    }
+      if (!updatedStore) {
+        throw createServiceError("Unable to update store", 500);
+      }
 
-    return updatedStore;
+      return updatedStore;
+    });
   }
 
   async deleteStore(id: string) {
-    await this.getStoreById(id);
+    // Hold the same per-store lock as manager creation/reassignment so an
+    // assignment cannot slip between the manager count check and the delete.
+    return runExclusive(storeLockKey(id), async () => {
+      await this.getStoreById(id);
 
-    const assignedManagers = await this.managerRepository.countByStoreId(id);
+      const assignedManagers = await this.managerRepository.countByStoreId(id);
 
-    if (assignedManagers > 0) {
-      throw createServiceError(
-        "Cannot delete store while store managers are assigned",
-        409
-      );
-    }
+      if (assignedManagers > 0) {
+        throw createServiceError(
+          "Cannot delete store while store managers are assigned",
+          409
+        );
+      }
 
-    const deleted = await this.storeRepository.delete(id);
+      const deleted = await this.storeRepository.delete(id);
 
-    if (!deleted) {
-      throw createServiceError("Unable to delete store", 500);
-    }
+      if (!deleted) {
+        throw createServiceError("Unable to delete store", 500);
+      }
 
-    return {
-      message: "Store deleted successfully",
-    };
+      return {
+        message: "Store deleted successfully",
+      };
+    });
   }
 }
 

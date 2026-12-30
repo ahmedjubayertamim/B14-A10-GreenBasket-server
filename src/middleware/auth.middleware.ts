@@ -3,6 +3,7 @@ import type { RequestHandler } from "express";
 import { fromNodeHeaders } from "better-auth/node";
 
 import type { createAuth } from "../config/auth.js";
+import { hasRole } from "../utils/roles.js";
 
 type AuthInstance = ReturnType<typeof createAuth>;
 
@@ -44,9 +45,7 @@ export const requireRole = (
       return;
     }
 
-    const userRole = session.user.role;
-
-    if (!allowedRoles.includes(userRole)) {
+    if (!hasRole(session.user.role, allowedRoles)) {
       res.status(403).json({
         success: false,
         message: "You do not have permission to access this resource",

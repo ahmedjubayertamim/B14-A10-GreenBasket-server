@@ -3,6 +3,7 @@ import { fromNodeHeaders } from "better-auth/node";
 
 import type { createAuth } from "../../config/auth.js";
 import { isValidObjectId } from "../../utils/object-id.js";
+import { hasRole } from "../../utils/roles.js";
 
 import {
   CustomerRepository,
@@ -103,7 +104,7 @@ export class CustomerService {
   ) {}
 
   private assertAdmin(actor: CustomerActor): void {
-    if (actor.role !== "admin") {
+    if (!hasRole(actor.role, ["admin"])) {
       throw createServiceError(
         "You do not have permission to manage customers",
         403
@@ -114,7 +115,7 @@ export class CustomerService {
   private async assertActiveCustomerActor(
     actor: CustomerActor
   ): Promise<CustomerAuthRecord> {
-    if (actor.role !== "customer") {
+    if (!hasRole(actor.role, ["customer"])) {
       throw createServiceError(
         "Only customers can access customer profile resources",
         403

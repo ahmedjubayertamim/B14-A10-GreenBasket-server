@@ -9,6 +9,7 @@ import {
   roundDecimal,
 } from "../../utils/decimal.js";
 import { isValidObjectId } from "../../utils/object-id.js";
+import { hasRole } from "../../utils/roles.js";
 
 import {
   CategoryRepository,
@@ -173,7 +174,7 @@ export class CartService {
   ) {}
 
   private async assertActiveCustomer(actor: CartActor): Promise<void> {
-    if (actor.role !== "customer") {
+    if (!hasRole(actor.role, ["customer"])) {
       throw createServiceError(
         "Only customers can access shopping carts",
         403

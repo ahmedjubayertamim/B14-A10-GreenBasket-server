@@ -1,7 +1,10 @@
 
 import { z } from "zod";
 
-import { objectIdSchema } from "../../utils/object-id.js";
+import {
+  canonicalObjectIdSchema,
+  objectIdSchema,
+} from "../../utils/object-id.js";
 
 export const managerIdParamSchema = z.strictObject({
   id: objectIdSchema,
@@ -15,18 +18,18 @@ export const createManagerSchema = z.strictObject({
   // Matches emailAndPassword min/max in src/config/auth.ts
   password: z.string().min(8).max(128),
 
-  storeId: objectIdSchema,
+  storeId: canonicalObjectIdSchema,
 });
 
 export const managerQuerySchema = z.strictObject({
   search: z.string().trim().max(100).optional(),
-  storeId: objectIdSchema.optional(),
+  storeId: canonicalObjectIdSchema.optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(10),
 });
 
 export const reassignManagerSchema = z.strictObject({
-  storeId: objectIdSchema,
+  storeId: canonicalObjectIdSchema,
 });
 
 export const updateManagerStatusSchema = z.strictObject({

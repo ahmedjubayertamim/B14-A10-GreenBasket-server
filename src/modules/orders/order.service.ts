@@ -8,6 +8,8 @@ import {
   roundDecimal,
 } from "../../utils/decimal.js";
 import { isValidObjectId } from "../../utils/object-id.js";
+import { hasRole } from "../../utils/roles.js";
+import { assertActiveManagerStore } from "../../utils/store-status.js";
 
 import {
   CartRepository,
@@ -214,7 +216,7 @@ export class OrderService {
   ) {}
 
   private async assertActiveCustomer(actor: OrderActor) {
-    if (actor.role !== "customer") {
+    if (!hasRole(actor.role, ["customer"])) {
       throw createServiceError("Only customers can perform this action", 403);
     }
 
@@ -234,8 +236,8 @@ export class OrderService {
     return user;
   }
 
-  private assertStoreManager(actor: OrderActor): string {
-    if (actor.role !== "store_manager") {
+  private async assertStoreManager(actor: OrderActor): Promise<string> {
+    if (!hasRole(actor.role, ["store_manager"])) {
       throw createServiceError(
         "Only store managers can access store orders",
         403
@@ -249,11 +251,14 @@ export class OrderService {
       );
     }
 
+    const store = await this.storeRepository.findById(actor.storeId);
+    assertActiveManagerStore(store);
+
     return actor.storeId;
   }
 
   private assertAdmin(actor: OrderActor): void {
-    if (actor.role !== "admin") {
+    if (!hasRole(actor.role, ["admin"])) {
       throw createServiceError(
         "You do not have permission to manage orders",
         403
@@ -640,7 +645,7 @@ export class OrderService {
     actor: OrderActor,
     query: StoreOrderQuery = {}
   ): Promise<StoreOrderListResult> {
-    const storeId = this.assertStoreManager(actor);
+    const storeId = await this.assertStoreManager(actor);
     return this.orderRepository.findAllForStore(storeId, query);
   }
 
@@ -648,7 +653,7 @@ export class OrderService {
     actor: OrderActor,
     orderId: string
   ): Promise<StoreOrderView> {
-    const storeId = this.assertStoreManager(actor);
+    const storeId = await this.assertStoreManager(actor);
     if (!isValidObjectId(orderId)) {
       throw createServiceError("Invalid order id format", 400);
     }
@@ -735,7 +740,7 @@ export class OrderService {
     nextStatus: StoreOrderStatus,
     reason?: string
   ): Promise<StoreOrderView> {
-    const storeId = this.assertStoreManager(actor);
+    const storeId = await this.assertStoreManager(actor);
     if (!isValidObjectId(orderId)) {
       throw createServiceError("Invalid order id format", 400);
     }

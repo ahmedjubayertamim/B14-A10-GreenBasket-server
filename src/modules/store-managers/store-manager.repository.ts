@@ -156,28 +156,6 @@ export class StoreManagerRepository {
     };
   }
 
-  async updateStoreAssignment(
-    id: string,
-    storeId: string
-  ): Promise<ManagerRecord | null> {
-    if (!isValidObjectId(id)) {
-      return null;
-    }
-
-    const doc = await getCollection().findOneAndUpdate(
-      { _id: new ObjectId(id), role: MANAGER_ROLE } as Filter<ManagerDocument>,
-      {
-        $set: {
-          storeId,
-          updatedAt: new Date(),
-        },
-      },
-      { returnDocument: "after", projection: MANAGER_PROJECTION }
-    );
-
-    return doc ? toManagerRecord(doc) : null;
-  }
-
   /**
    * Manager status (`banned` / `banReason` / `banExpires`) is intentionally not
    * written here: activation and deactivation go through Better Auth's

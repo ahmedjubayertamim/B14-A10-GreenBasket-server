@@ -590,5 +590,142 @@ describe("Authenticated Express App Integration", () => {
         expect(res.status).toBe(403);
       }
     });
+
+    it("should accept uppercase own manager ID (case-insensitive ObjectId)", async () => {
+      mockAuth.mocks.getSession.mockResolvedValue(
+        makeSession(MANAGER_ID, "store_manager", STORE_ID)
+      );
+      vi.spyOn(storeManagerRepository, "findById").mockResolvedValue(
+        managerRecord
+      );
+
+      const response = await request(authedApp).get(
+        `/api/store-managers/${MANAGER_ID.toUpperCase()}`
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.body.data.id).toBe(MANAGER_ID);
+    });
+
+    it("should honor comma-separated admin roles consistently with Better Auth", async () => {
+      mockAuth.mocks.getSession.mockResolvedValue(
+        makeSession(ADMIN_ID, "admin,store_manager")
+      );
+      vi.spyOn(storeManagerRepository, "findAll").mockResolvedValue({
+        managers: [managerRecord],
+        total: 1,
+        page: 1,
+        limit: 10,
+      });
+
+      const response = await request(authedApp).get("/api/store-managers");
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).toHaveLength(1);
+    });
+
+    it("should return 409 for duplicate manager email and 404/400 for invalid stores", async () => {
+      mockAuth.mocks.getSession.mockResolvedValue(
+        makeSession(ADMIN_ID, "admin")
+      );
+
+      vi.spyOn(storeRepository, "findById").mockResolvedValue({
+        ...activeStore,
+      });
+      vi.spyOn(storeManagerRepository, "findByEmail").mockResolvedValue(
+        managerRecord
+      );
+
+      const duplicate = await request(authedApp)
+        .post("/api/store-managers")
+        .send({
+          name: "Alice Manager",
+          email: "alice@example.com",
+          password: "StrongPass123",
+          storeId: STORE_ID,
+        });
+      expect(duplicate.status).toBe(409);
+      expect(mockAuth.mocks.createUser).not.toHaveBeenCalled();
+
+      vi.spyOn(storeRepository, "findById").mockResolvedValueOnce(null);
+      const missingStore = await request(authedApp)
+        .post("/api/store-managers")
+        .send({
+          name: "Bob Manager",
+          email: "bob@example.com",
+          password: "StrongPass123",
+          storeId: NEW_STORE_ID,
+        });
+      expect(missingStore.status).toBe(404);
+
+      vi.spyOn(storeRepository, "findById").mockResolvedValueOnce({
+        ...activeStore,
+        status: "suspended",
+      });
+      const suspendedStore = await request(authedApp)
+        .post("/api/store-managers")
+        .send({
+          name: "Bob Manager",
+          email: "bob@example.com",
+          password: "StrongPass123",
+          storeId: STORE_ID,
+        });
+      expect(suspendedStore.status).toBe(400);
+
+      vi.spyOn(storeManagerRepository, "findById").mockResolvedValue(
+        managerRecord
+      );
+      vi.spyOn(storeRepository, "findById").mockResolvedValueOnce(null);
+      const reassignMissing = await request(authedApp)
+        .patch(`/api/store-managers/${MANAGER_ID}/store`)
+        .send({ storeId: NEW_STORE_ID });
+      expect(reassignMissing.status).toBe(404);
+    });
+
+    it("should reject invalid status/list payloads and unknown managers with 400/404", async () => {
+      mockAuth.mocks.getSession.mockResolvedValue(
+        makeSession(ADMIN_ID, "admin")
+      );
+
+      const invalidStatus = await request(authedApp)
+        .patch(`/api/store-managers/${MANAGER_ID}/status`)
+        .send({ status: "suspended" });
+      expect(invalidStatus.status).toBe(400);
+
+      const invalidReassign = await request(authedApp)
+        .patch(`/api/store-managers/${MANAGER_ID}/store`)
+        .send({ storeId: "invalid" });
+      expect(invalidReassign.status).toBe(400);
+
+      const invalidQuery = await request(authedApp).get(
+        "/api/store-managers?limit=500"
+      );
+      expect(invalidQuery.status).toBe(400);
+
+      vi.spyOn(storeManagerRepository, "findById").mockResolvedValue(null);
+      const missingManager = await request(authedApp).get(
+        `/api/store-managers/${MANAGER_ID}`
+      );
+      expect(missingManager.status).toBe(404);
+    });
+
+    it("should never expose private auth fields in manager responses", async () => {
+      mockAuth.mocks.getSession.mockResolvedValue(
+        makeSession(MANAGER_ID, "store_manager", STORE_ID)
+      );
+      vi.spyOn(storeManagerRepository, "findById").mockResolvedValue({
+        ...managerRecord,
+        banReason: "Internal reason",
+        banExpires: NOW,
+      });
+
+      const response = await request(authedApp).get("/api/store-managers/me");
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).not.toHaveProperty("password");
+      expect(response.body.data).not.toHaveProperty("passwordHash");
+      expect(response.body.data).not.toHaveProperty("banReason");
+      expect(response.body.data).not.toHaveProperty("banExpires");
+    });
   });
 });
