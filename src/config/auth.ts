@@ -13,8 +13,13 @@ import {
   storeManagerRole,
   customerRole,
 } from "./permissions.js";
+import { sendPasswordResetEmail } from "../utils/mailer.js";
 
 export const createAuth = (db: Db, client: MongoClient) => {
+  const googleClientId = env.GOOGLE_CLIENT_ID?.trim();
+  const googleClientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
+  const googleEnabled = Boolean(googleClientId && googleClientSecret);
+
   return betterAuth({
     database: mongodbAdapter(db, {
       client,
@@ -26,11 +31,65 @@ export const createAuth = (db: Db, client: MongoClient) => {
 
     trustedOrigins: [env.CLIENT_URL],
 
+    advanced: {
+      // Cross-origin Vercel deployments (*.vercel.app is on the Public Suffix
+      // List) require SameSite=None + Secure + HttpOnly cookies in production
+      // so credentialed browser requests and page refreshes preserve sessions.
+      useSecureCookies: env.NODE_ENV === "production",
+      defaultCookieAttributes: {
+        httpOnly: true,
+        secure: env.NODE_ENV === "production",
+        sameSite: env.NODE_ENV === "production" ? "none" : "lax",
+      },
+    },
+
+    account: {
+      accountLinking: {
+        enabled: true,
+        trustedProviders: ["google"],
+      },
+    },
+
+    rateLimit: {
+      enabled: true,
+      window: 60,
+      max: 100,
+      customRules: {
+        "/request-password-reset": {
+          window: 15 * 60,
+          max: 5,
+        },
+        "/reset-password": {
+          window: 15 * 60,
+          max: 10,
+        },
+      },
+    },
+
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 8,
       maxPasswordLength: 128,
+      resetPasswordTokenExpiresIn: 60 * 60, // 1 hour, single-use token
+      revokeSessionsOnPasswordReset: true,
+      async sendResetPassword({ user, url }) {
+        // Never log the reset token or URL. Send via configured SMTP provider.
+        await sendPasswordResetEmail(user.email, url);
+      },
     },
+
+    ...(googleEnabled
+      ? {
+          socialProviders: {
+            google: {
+              clientId: googleClientId!,
+              clientSecret: googleClientSecret!,
+              // Do not request offline access unless refresh tokens are required.
+              prompt: "select_account",
+            },
+          },
+        }
+      : {}),
 
     user: {
       additionalFields: {

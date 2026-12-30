@@ -5,6 +5,7 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 
 import { toNodeHandler } from "better-auth/node";
+import { rateLimit } from "express-rate-limit";
 import type { createAuth } from "./config/auth.js";
 
 import { env } from "./config/env.js";
@@ -29,6 +30,7 @@ import { createCartRoutes } from "./modules/cart/cart.routes.js";
 import { createCustomerRoutes } from "./modules/customers/customer.routes.js";
 import { createOrderRoutes } from "./modules/orders/order.routes.js";
 import { createPaymentRoutes } from "./modules/payments/payment.routes.js";
+import { createAdminRoutes } from "./modules/admin/admin.routes.js";
 
 import {
   requireAuth,
@@ -61,6 +63,22 @@ export const createApp = (auth?: AuthInstance) => {
       credentials: true,
     })
   );
+
+  // Rate limit password-reset endpoints before Better Auth handles them
+  if (auth) {
+    const forgotPasswordLimiter = rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: 10,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: {
+        success: false,
+        message: "Too many password reset requests; please try again later.",
+      },
+    });
+    app.post("/api/auth/request-password-reset", forgotPasswordLimiter);
+    app.post("/api/auth/reset-password", forgotPasswordLimiter);
+  }
 
   // Better Auth handler MUST precede body parsers
   if (auth) {
@@ -105,6 +123,11 @@ export const createApp = (auth?: AuthInstance) => {
   if (auth) {
     app.use("/api/categories", createCategoryAdminMutationRoutes(auth));
     app.use("/api/admin/categories", createCategoryAdminReadRoutes(auth));
+  }
+
+  // Super Admin dashboard & platform management routes (Admin only)
+  if (auth) {
+    app.use("/api/admin", createAdminRoutes(auth));
   }
 
   // Product management routes (Admin only)
