@@ -10,6 +10,15 @@ import { productController } from "./product.controller.js";
 
 type AuthInstance = ReturnType<typeof createAuth>;
 
+// Public/customer global products catalogue (no auth). Mounted under /api/products.
+export const createPublicProductRoutes = () => {
+  const router = Router();
+
+  router.get("/public", productController.getPublicProducts);
+
+  return router;
+};
+
 export const createProductRoutes = (auth: AuthInstance) => {
   const router = Router();
 

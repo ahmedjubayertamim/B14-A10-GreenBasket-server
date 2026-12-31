@@ -185,6 +185,7 @@ export class ProductService {
       | "existsBySlug"
       | "existsBySku"
       | "countByCategoryId"
+      | "findPublicCatalogue"
     > = defaultProductRepository,
     private readonly categoryRepository: Pick<
       CategoryRepository,
@@ -923,6 +924,14 @@ export class ProductService {
     return { message: "Store product assignment removed successfully" };
   }
   // ── Customer-facing (safe) queries ───────────────────────────────────────
+
+  async getPublicProducts(query: Omit<ProductQuery, "status"> = {}) {
+    if (query.categoryId) {
+      assertValidObjectId(query.categoryId, "categoryId");
+    }
+
+    return this.productRepository.findPublicCatalogue(query);
+  }
 
   async getStoreProductsForCustomer(
     query: CustomerStoreProductQuery

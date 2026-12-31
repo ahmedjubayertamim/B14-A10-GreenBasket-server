@@ -28,6 +28,47 @@ export interface ProductListResult {
   limit: number;
 }
 
+export interface PublicProductStoreAvailability {
+  storeId: string;
+  storeName: string;
+  storeSlug: string;
+  sellingPrice: string;
+  availability: "available";
+}
+
+export interface PublicProductWithStores {
+  _id: string;
+  name: string;
+  slug: string;
+  description?: string;
+  brand?: string;
+  categoryId: string;
+  category?: {
+    _id: string;
+    name: string;
+    slug: string;
+  };
+  unit: Product["unit"];
+  unitPrice?: string;
+  images: Product["images"];
+  tags: string[];
+  totalActiveStores: number;
+  availableStoreCount: number;
+  availableInAllStores: boolean;
+  availableStores: PublicProductStoreAvailability[];
+  minPrice: string | null;
+  maxPrice: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface PublicProductListResult {
+  products: PublicProductWithStores[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
 export interface ProductConditionalWriteOptions {
   expectedCategoryId?: string;
 }
@@ -229,6 +270,189 @@ export class ProductRepository {
     return getCollection().countDocuments({
       categoryId,
     } as Filter<Product>);
+  }
+
+  async findPublicCatalogue(
+    query: Omit<ProductQuery, "status"> = {}
+  ): Promise<PublicProductListResult> {
+    const page = Math.max(1, query.page ?? 1);
+    const limit = Math.min(100, Math.max(1, query.limit ?? 50));
+
+    if (query.categoryId && !isValidObjectId(query.categoryId)) {
+      return {
+        products: [],
+        total: 0,
+        page,
+        limit,
+      };
+    }
+
+    const db = getDatabase();
+    const filter: Filter<Product> = { status: "active" };
+
+    if (query.categoryId) {
+      filter.categoryId = query.categoryId;
+    }
+
+    if (query.unit) {
+      filter.unit = query.unit;
+    }
+
+    if (query.brand) {
+      const escapedBrand = escapeRegex(query.brand.trim());
+      filter.brand = { $regex: `^${escapedBrand}$`, $options: "i" };
+    }
+
+    if (query.search) {
+      const escapedSearch = escapeRegex(query.search.trim());
+      filter.$or = [
+        { name: { $regex: escapedSearch, $options: "i" } },
+        { slug: { $regex: escapedSearch, $options: "i" } },
+        { brand: { $regex: escapedSearch, $options: "i" } },
+        { tags: { $regex: escapedSearch, $options: "i" } },
+      ];
+    }
+
+    const productsCollection = getCollection();
+    const storesCollection = db.collection<{
+      _id: string;
+      name: string;
+      slug: string;
+      status: string;
+    }>("stores");
+    const storeProductsCollection = db.collection<{
+      storeId: string;
+      productId: string;
+      sellingPrice: { toString(): string } | string | number;
+      availability: string;
+    }>("store_products");
+    const categoriesCollection = db.collection<{
+      _id: string;
+      name: string;
+      slug: string;
+      status: string;
+    }>("categories");
+
+    const [products, total, activeStores] = await Promise.all([
+      productsCollection
+        .find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .toArray(),
+      productsCollection.countDocuments(filter),
+      storesCollection
+        .find(
+          { status: "active" },
+          { projection: { _id: 1, name: 1, slug: 1 } }
+        )
+        .toArray(),
+    ]);
+
+    if (products.length === 0) {
+      return { products: [], total, page, limit };
+    }
+
+    const activeStoreMap = new Map(activeStores.map((store) => [store._id, store]));
+    const activeStoreIds = activeStores.map((store) => store._id);
+    const productIds = products.map((product) => product._id);
+    const categoryIds = Array.from(new Set(products.map((product) => product.categoryId)));
+
+    const [assignments, categories] = await Promise.all([
+      activeStoreIds.length > 0
+        ? storeProductsCollection
+            .find({
+              productId: { $in: productIds },
+              storeId: { $in: activeStoreIds },
+              availability: "available",
+            })
+            .toArray()
+        : Promise.resolve([]),
+      categoriesCollection
+        .find(
+          { _id: { $in: categoryIds }, status: "active" },
+          { projection: { _id: 1, name: 1, slug: 1 } }
+        )
+        .toArray(),
+    ]);
+
+    const categoryMap = new Map(
+      categories.map((category) => [
+        category._id,
+        { _id: category._id, name: category.name, slug: category.slug },
+      ])
+    );
+
+    const availabilityByProduct = new Map<string, PublicProductStoreAvailability[]>();
+    for (const assignment of assignments) {
+      const store = activeStoreMap.get(assignment.storeId);
+      if (!store) continue;
+
+      const list = availabilityByProduct.get(assignment.productId) ?? [];
+      list.push({
+        storeId: store._id,
+        storeName: store.name,
+        storeSlug: store.slug,
+        sellingPrice: String(assignment.sellingPrice),
+        availability: "available",
+      });
+      availabilityByProduct.set(assignment.productId, list);
+    }
+
+    const totalActiveStores = activeStores.length;
+
+    const mapped: PublicProductWithStores[] = products.map((product) => {
+      const availableStores = (availabilityByProduct.get(product._id) ?? []).sort(
+        (a, b) => a.storeName.localeCompare(b.storeName)
+      );
+      const numericPrices = availableStores
+        .map((entry) => Number.parseFloat(entry.sellingPrice))
+        .filter((value) => Number.isFinite(value));
+
+      const minPrice =
+        numericPrices.length > 0
+          ? Math.min(...numericPrices).toFixed(2)
+          : product.unitPrice ?? null;
+      const maxPrice =
+        numericPrices.length > 0
+          ? Math.max(...numericPrices).toFixed(2)
+          : product.unitPrice ?? null;
+
+      const availableStoreCount = availableStores.length;
+      const availableInAllStores =
+        totalActiveStores > 0 && availableStoreCount === totalActiveStores;
+
+      const category = categoryMap.get(product.categoryId);
+
+      return {
+        _id: product._id,
+        name: product.name,
+        slug: product.slug,
+        ...(product.description !== undefined && { description: product.description }),
+        ...(product.brand !== undefined && { brand: product.brand }),
+        categoryId: product.categoryId,
+        ...(category !== undefined && { category }),
+        unit: product.unit,
+        ...(product.unitPrice !== undefined && { unitPrice: product.unitPrice }),
+        images: product.images ?? [],
+        tags: product.tags ?? [],
+        totalActiveStores,
+        availableStoreCount,
+        availableInAllStores,
+        availableStores,
+        minPrice,
+        maxPrice,
+        createdAt: product.createdAt,
+        updatedAt: product.updatedAt,
+      };
+    });
+
+    return {
+      products: mapped,
+      total,
+      page,
+      limit,
+    };
   }
 }
 

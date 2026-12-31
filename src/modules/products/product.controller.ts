@@ -356,6 +356,28 @@ export class ProductController {
   };
 
   // Public/customer catalogue endpoints
+  getPublicProducts = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const parsed = productQuerySchema.parse(req.query);
+      const { status: _ignoredStatus, ...query } = parsed;
+      const result = await productService.getPublicProducts(query);
+
+      res.status(200).json({
+        success: true,
+        message: "Products retrieved successfully",
+        data: result.products,
+        pagination: {
+          total: result.total,
+          page: result.page,
+          limit: result.limit,
+          totalPages: Math.ceil(result.total / result.limit),
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
   getStoreProductsForCustomer = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { storeId } = storeCatalogueParamSchema.parse(req.params);

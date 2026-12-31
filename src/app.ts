@@ -17,6 +17,7 @@ import {
 } from "./modules/stores/store.routes.js";
 import { createStoreManagerRoutes } from "./modules/store-managers/store-manager.routes.js";
 import {
+  createPublicProductRoutes,
   createProductRoutes,
   createStoreProductRoutes,
   createStoreCatalogueRoutes,
@@ -136,6 +137,9 @@ export const createApp = (auth?: AuthInstance) => {
   if (auth) {
     app.use("/api/uploads", createUploadRoutes(auth));
   }
+
+  // Public global products catalogue (no auth). Mounted before admin /api/products routes.
+  app.use("/api/products", createPublicProductRoutes());
 
   // Product management routes (Admin only)
   if (auth) {
