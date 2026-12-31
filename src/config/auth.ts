@@ -102,6 +102,11 @@ export const createAuth = (db: Db, client: MongoClient) => {
           required: false,
           input: false,
         },
+        approvalStatus: {
+          type: "string",
+          required: false,
+          input: false,
+        },
       },
     },
 

@@ -73,6 +73,7 @@ describe("StoreManagerRepository", () => {
           email: 1,
           role: 1,
           storeId: 1,
+          approvalStatus: 1,
           banned: 1,
           banReason: 1,
           banExpires: 1,

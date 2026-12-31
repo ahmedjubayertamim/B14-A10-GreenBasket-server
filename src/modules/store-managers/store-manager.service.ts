@@ -19,11 +19,14 @@ import type {
   CreateManagerDTO,
   ManagerQueryDTO,
   ReassignManagerDTO,
+  RegisterManagerDTO,
+  UpdateManagerApprovalDTO,
   UpdateManagerStatusDTO,
 } from "./store-manager.validation.js";
 
 import type {
   Manager,
+  ManagerApprovalStatus,
   ManagerListResult,
   ManagerRecord,
   ManagerRole,
@@ -96,6 +99,8 @@ export interface ManagerActor {
 /** Single allow-listed mapper for every Manager response in this service. */
 const toManager = (record: ManagerRecord): Manager => {
   const status: ManagerStatus = record.banned ? "inactive" : "active";
+  const approvalStatus: ManagerApprovalStatus =
+    record.approvalStatus ?? "approved";
 
   return {
     id: record._id,
@@ -103,6 +108,7 @@ const toManager = (record: ManagerRecord): Manager => {
     email: record.email,
     role: MANAGER_ROLE,
     storeId: record.storeId ? normalizeObjectId(record.storeId) : null,
+    approvalStatus,
     status,
     createdAt: new Date(record.createdAt),
     updatedAt: new Date(record.updatedAt),
@@ -185,7 +191,13 @@ export class StoreManagerService {
     private readonly managerRepository: Pick<
       StoreManagerRepository,
       "findByEmail" | "findById" | "findAll"
-    > = storeManagerRepository,
+    > &
+      Partial<
+        Pick<
+          StoreManagerRepository,
+          "markPendingManager" | "updateApprovalStatus"
+        >
+      > = storeManagerRepository,
     private readonly storeRepository: Pick<
       StoreRepository,
       "findById"
@@ -235,6 +247,82 @@ export class StoreManagerService {
         error
       );
     }
+  }
+
+  async registerManager(data: RegisterManagerDTO): Promise<Manager> {
+    if (!this.managerRepository.markPendingManager) {
+      throw createServiceError("Manager registration is unavailable", 500);
+    }
+
+    const email = data.email.trim().toLowerCase();
+
+    let created: { user?: { id?: string } } | undefined;
+    try {
+      // Better Auth enforces defaultRole: "customer" and hashes the password.
+      // No role, storeId, or approvalStatus is accepted from the client.
+      created = (await this.auth.api.signUpEmail({
+        body: {
+          name: data.name,
+          email,
+          password: data.password,
+        },
+      })) as { user?: { id?: string } } | undefined;
+    } catch (error) {
+      if (isDuplicateEmailError(error)) {
+        throw createServiceError(
+          "An account with this email already exists",
+          409
+        );
+      }
+
+      throw error;
+    }
+
+    const userId = created?.user?.id;
+    if (!userId) {
+      throw createServiceError("Unable to register store manager account", 500);
+    }
+
+    const updated = await this.managerRepository.markPendingManager(userId);
+    if (!updated) {
+      throw createServiceError("Unable to register store manager account", 500);
+    }
+
+    return toManager(updated);
+  }
+
+  async updateManagerApproval(
+    actor: ManagerActor,
+    id: string,
+    data: UpdateManagerApprovalDTO
+  ): Promise<Manager> {
+    assertAdmin(actor);
+
+    if (!this.managerRepository.updateApprovalStatus) {
+      throw createServiceError("Manager approval is unavailable", 500);
+    }
+
+    const existing = await this.managerRepository.findById(id);
+    if (!existing) {
+      throw createServiceError("Manager not found", 404);
+    }
+
+    if (!isStoreManagerOnly(existing.role)) {
+      throw createServiceError(
+        "Only store manager accounts can be approved or rejected",
+        403
+      );
+    }
+
+    const updated = await this.managerRepository.updateApprovalStatus(
+      id,
+      data.approvalStatus
+    );
+    if (!updated) {
+      throw createServiceError("Unable to update manager approval status", 500);
+    }
+
+    return toManager(updated);
   }
 
   async createManager(

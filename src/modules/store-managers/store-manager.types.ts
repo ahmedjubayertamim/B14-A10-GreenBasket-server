@@ -1,6 +1,8 @@
 
 export type ManagerStatus = "active" | "inactive";
 
+export type ManagerApprovalStatus = "pending" | "approved" | "rejected";
+
 export type ManagerRole = "store_manager";
 
 /**
@@ -14,6 +16,7 @@ export interface ManagerRecord {
   email: string;
   role: string;
   storeId?: string;
+  approvalStatus?: ManagerApprovalStatus;
   banned?: boolean;
   banReason?: string | null;
   banExpires?: Date | null;
@@ -28,6 +31,7 @@ export interface Manager {
   email: string;
   role: ManagerRole;
   storeId: string | null;
+  approvalStatus: ManagerApprovalStatus;
   status: ManagerStatus;
   createdAt: Date;
   updatedAt: Date;

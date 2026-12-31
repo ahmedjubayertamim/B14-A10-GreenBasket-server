@@ -25,6 +25,7 @@ interface ManagerDocument {
   email: string;
   role: string;
   storeId?: string;
+  approvalStatus?: "pending" | "approved" | "rejected";
   banned?: boolean;
   banReason?: string | null;
   banExpires?: Date | null;
@@ -38,6 +39,7 @@ const MANAGER_PROJECTION: Document = {
   email: 1,
   role: 1,
   storeId: 1,
+  approvalStatus: 1,
   banned: 1,
   banReason: 1,
   banExpires: 1,
@@ -56,6 +58,7 @@ const toManagerRecord = (doc: ManagerDocument): ManagerRecord => ({
   email: doc.email,
   role: doc.role,
   storeId: doc.storeId,
+  approvalStatus: doc.approvalStatus,
   banned: doc.banned,
   banReason: doc.banReason,
   banExpires: doc.banExpires,
@@ -154,6 +157,65 @@ export class StoreManagerRepository {
       page,
       limit,
     };
+  }
+
+  /**
+   * Marks a freshly self-registered Better Auth user as a pending
+   * `store_manager` with no assigned store. Never touches password hashes
+   * and refuses to modify any non-customer account.
+   */
+  async markPendingManager(userId: string): Promise<ManagerRecord | null> {
+    if (!isValidObjectId(userId)) {
+      return null;
+    }
+
+    const updated = await getCollection().findOneAndUpdate(
+      { _id: new ObjectId(userId), role: "customer" } as Filter<ManagerDocument>,
+      {
+        $set: {
+          role: MANAGER_ROLE,
+          approvalStatus: "pending",
+          updatedAt: new Date(),
+        },
+        $unset: {
+          storeId: "",
+        },
+      },
+      {
+        returnDocument: "after",
+        projection: MANAGER_PROJECTION,
+      }
+    );
+
+    return updated ? toManagerRecord(updated) : null;
+  }
+
+  /**
+   * Updates only `approvalStatus` for an existing `store_manager` account.
+   */
+  async updateApprovalStatus(
+    userId: string,
+    approvalStatus: "approved" | "rejected"
+  ): Promise<ManagerRecord | null> {
+    if (!isValidObjectId(userId)) {
+      return null;
+    }
+
+    const updated = await getCollection().findOneAndUpdate(
+      { _id: new ObjectId(userId), role: MANAGER_ROLE } as Filter<ManagerDocument>,
+      {
+        $set: {
+          approvalStatus,
+          updatedAt: new Date(),
+        },
+      },
+      {
+        returnDocument: "after",
+        projection: MANAGER_PROJECTION,
+      }
+    );
+
+    return updated ? toManagerRecord(updated) : null;
   }
 
   /**

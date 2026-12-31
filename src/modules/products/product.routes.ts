@@ -1,7 +1,11 @@
-﻿import { Router } from "express";
+import { Router } from "express";
 
 import type { createAuth } from "../../config/auth.js";
-import { requireAuth, requireRole } from "../../middleware/auth.middleware.js";
+import {
+  requireApprovedStoreManager,
+  requireAuth,
+  requireRole,
+} from "../../middleware/auth.middleware.js";
 import { productController } from "./product.controller.js";
 
 type AuthInstance = ReturnType<typeof createAuth>;
@@ -30,6 +34,7 @@ export const createStoreProductRoutes = (auth: AuthInstance) => {
   // Fine-grained store ownership is enforced in ProductService.
   router.use(requireAuth(auth));
   router.use(requireRole("admin", "store_manager"));
+  router.use(requireApprovedStoreManager);
 
   router.post("/", productController.assignProductToStore);
   router.get("/", productController.getStoreProducts);

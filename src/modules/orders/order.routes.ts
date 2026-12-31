@@ -1,7 +1,11 @@
 import { Router } from "express";
 
 import type { createAuth } from "../../config/auth.js";
-import { requireAuth, requireRole } from "../../middleware/auth.middleware.js";
+import {
+  requireApprovedStoreManager,
+  requireAuth,
+  requireRole,
+} from "../../middleware/auth.middleware.js";
 import { orderController } from "./order.controller.js";
 
 type AuthInstance = ReturnType<typeof createAuth>;
@@ -29,16 +33,19 @@ export const createOrderRoutes = (auth: AuthInstance) => {
   router.get(
     "/store",
     requireRole("store_manager"),
+    requireApprovedStoreManager,
     orderController.getStoreOrders
   );
   router.get(
     "/store/:id",
     requireRole("store_manager"),
+    requireApprovedStoreManager,
     orderController.getStoreOrderById
   );
   router.patch(
     "/store/:id/status",
     requireRole("store_manager"),
+    requireApprovedStoreManager,
     orderController.updateStoreOrderStatus
   );
 

@@ -11,6 +11,8 @@ import {
   managerIdParamSchema,
   managerQuerySchema,
   reassignManagerSchema,
+  registerManagerSchema,
+  updateManagerApprovalSchema,
   updateManagerStatusSchema,
 } from "./store-manager.validation.js";
 
@@ -53,6 +55,53 @@ const getActor = (res: Response): ManagerActor => {
 
 export class StoreManagerController {
   constructor(private readonly service: StoreManagerService) {}
+
+  registerManager = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const data = registerManagerSchema.parse(req.body);
+
+      const manager = await this.service.registerManager(data);
+
+      res.status(201).json({
+        success: true,
+        message:
+          "Your Store Manager account has been created and is pending Admin approval.",
+        data: manager,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  updateManagerApproval = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const actor = getActor(res);
+      const { id } = managerIdParamSchema.parse(req.params);
+      const data = updateManagerApprovalSchema.parse(req.body);
+
+      const manager = await this.service.updateManagerApproval(
+        actor,
+        id,
+        data
+      );
+
+      res.status(200).json({
+        success: true,
+        message: `Store manager application ${data.approvalStatus}`,
+        data: manager,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
 
   createManager = async (
     req: Request,

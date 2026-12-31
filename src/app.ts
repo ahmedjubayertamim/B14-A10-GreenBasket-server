@@ -33,6 +33,7 @@ import { createPaymentRoutes } from "./modules/payments/payment.routes.js";
 import { createAdminRoutes } from "./modules/admin/admin.routes.js";
 
 import {
+  requireApprovedStoreManager,
   requireAuth,
   requireRole,
 } from "./middleware/auth.middleware.js";
@@ -191,6 +192,7 @@ export const createApp = (auth?: AuthInstance) => {
       "/api/protected/store-manager",
       requireAuth(auth),
       requireRole("store_manager"),
+      requireApprovedStoreManager,
       (_req, res) => {
         res.status(200).json({
           success: true,
