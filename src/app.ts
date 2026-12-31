@@ -31,6 +31,7 @@ import { createCustomerRoutes } from "./modules/customers/customer.routes.js";
 import { createOrderRoutes } from "./modules/orders/order.routes.js";
 import { createPaymentRoutes } from "./modules/payments/payment.routes.js";
 import { createAdminRoutes } from "./modules/admin/admin.routes.js";
+import { createUploadRoutes } from "./modules/uploads/upload.routes.js";
 
 import {
   requireApprovedStoreManager,
@@ -129,6 +130,11 @@ export const createApp = (auth?: AuthInstance) => {
   // Super Admin dashboard & platform management routes (Admin only)
   if (auth) {
     app.use("/api/admin", createAdminRoutes(auth));
+  }
+
+  // Image upload routes (Admin and approved Store Managers)
+  if (auth) {
+    app.use("/api/uploads", createUploadRoutes(auth));
   }
 
   // Product management routes (Admin only)

@@ -21,6 +21,7 @@ export interface Store {
   address: StoreAddress;
 
   logo?: string;
+  coverImageUrl?: string;
 
   status: StoreStatus;
 
@@ -36,6 +37,7 @@ export interface CreateStoreInput {
   phone: string;
   address: StoreAddress;
   logo?: string;
+  coverImageUrl?: string;
 }
 
 export interface UpdateStoreInput {
@@ -46,6 +48,7 @@ export interface UpdateStoreInput {
   phone?: string;
   address?: StoreAddress;
   logo?: string;
+  coverImageUrl?: string;
   status?: StoreStatus;
 }
 
@@ -66,6 +69,7 @@ export interface PublicStore {
   description?: string;
   address: StoreAddress;
   logo?: string;
+  coverImageUrl?: string;
   status: "active";
   createdAt: Date;
   updatedAt: Date;

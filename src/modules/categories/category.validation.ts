@@ -1,4 +1,4 @@
-﻿import { z } from "zod";
+import { z } from "zod";
 
 import { objectIdSchema } from "../../utils/object-id.js";
 
@@ -30,6 +30,18 @@ const categorySlugSchema = z
     "Slug must contain only lowercase letters, numbers, and single hyphens"
   );
 
+const httpUrlSchema = z
+  .url("Image URL must be a valid URL")
+  .max(2048, "Image URL must be at most 2048 characters")
+  .refine((value) => {
+    try {
+      const protocol = new URL(value).protocol;
+      return protocol === "http:" || protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "Image URL must use http or https");
+
 export const categoryIdParamSchema = z.strictObject({
   id: objectIdSchema,
 });
@@ -42,6 +54,8 @@ export const createCategorySchema = z.strictObject({
     .trim()
     .max(500, "Description must be at most 500 characters")
     .optional(),
+  imageUrl: httpUrlSchema.optional(),
+  bannerUrl: httpUrlSchema.optional(),
   status: z.enum(CATEGORY_STATUSES).default("active"),
 });
 
@@ -54,6 +68,8 @@ export const updateCategorySchema = z
       .trim()
       .max(500, "Description must be at most 500 characters")
       .optional(),
+    imageUrl: httpUrlSchema.optional(),
+    bannerUrl: httpUrlSchema.optional(),
     status: z.enum(CATEGORY_STATUSES).optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {

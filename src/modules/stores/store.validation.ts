@@ -60,6 +60,7 @@ export const createStoreSchema = z.strictObject({
   address: storeAddressSchema,
 
   logo: httpUrlSchema.optional(),
+  coverImageUrl: httpUrlSchema.optional(),
 });
 
 export const updateStoreSchema = z
@@ -88,6 +89,7 @@ export const updateStoreSchema = z
     address: storeAddressSchema.optional(),
 
     logo: httpUrlSchema.optional(),
+    coverImageUrl: httpUrlSchema.optional(),
 
     status: z.enum(["active", "inactive", "suspended"]).optional(),
   })

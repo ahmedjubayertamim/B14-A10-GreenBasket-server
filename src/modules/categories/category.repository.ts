@@ -1,4 +1,4 @@
-﻿import { ObjectId, type Collection, type Filter } from "mongodb";
+import { ObjectId, type Collection, type Filter } from "mongodb";
 
 import { getDatabase } from "../../config/database.js";
 import { isValidObjectId } from "../../utils/object-id.js";
@@ -35,6 +35,8 @@ export class CategoryRepository {
       name: data.name,
       slug: normalizeSlug(data.slug),
       ...(data.description !== undefined && { description: data.description }),
+      ...(data.imageUrl !== undefined && { imageUrl: data.imageUrl }),
+      ...(data.bannerUrl !== undefined && { bannerUrl: data.bannerUrl }),
       status: data.status ?? "active",
       createdAt: now,
       updatedAt: now,
@@ -111,6 +113,8 @@ export class CategoryRepository {
       ...(data.name !== undefined && { name: data.name }),
       ...(data.slug !== undefined && { slug: normalizeSlug(data.slug) }),
       ...(data.description !== undefined && { description: data.description }),
+      ...(data.imageUrl !== undefined && { imageUrl: data.imageUrl }),
+      ...(data.bannerUrl !== undefined && { bannerUrl: data.bannerUrl }),
       ...(data.status !== undefined && { status: data.status }),
       updatedAt: new Date(),
     };

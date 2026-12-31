@@ -58,6 +58,8 @@ const envSchema = z.object({
     )
     .default(false),
 
+  IMGBB_API_KEY: z.string().min(1).optional(),
+
   SSLCOMMERZ_STORE_ID: z.string().min(1).optional(),
 
   SSLCOMMERZ_STORE_PASSWORD: z.string().min(1).optional(),

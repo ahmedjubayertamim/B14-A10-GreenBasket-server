@@ -20,6 +20,7 @@ const PUBLIC_STORE_PROJECTION = {
   description: 1,
   address: 1,
   logo: 1,
+  coverImageUrl: 1,
   status: 1,
   createdAt: 1,
   updatedAt: 1,
