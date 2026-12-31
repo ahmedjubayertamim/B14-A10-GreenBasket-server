@@ -45,6 +45,11 @@ export const createStoreProductRoutes = (auth: AuthInstance) => {
   router.use(requireRole("admin", "store_manager"));
   router.use(requireApprovedStoreManager);
 
+  router.post(
+    "/assign-all",
+    requireRole("admin"),
+    productController.assignProductToAllStores
+  );
   router.post("/", productController.assignProductToStore);
   router.get("/", productController.getStoreProducts);
   router.get("/:id", productController.getStoreProductById);

@@ -209,7 +209,7 @@ export class ProductService {
     > = defaultStoreProductRepository,
     private readonly storeRepository: Pick<
       StoreRepository,
-      "findById"
+      "findById" | "findAll"
     > = defaultStoreRepository,
     private readonly categoryGuardRepository: Pick<
       CategoryGuardRepository,
@@ -721,6 +721,79 @@ export class ProductService {
     } catch (error) {
       this.handleStoreProductDuplicateError(error);
     }
+  }
+
+  async assignProductToAllStores(
+    actor: ProductActor,
+    data: Omit<CreateStoreProductInput, "storeId">
+  ): Promise<{
+    totalActiveStores: number;
+    assignedCount: number;
+    skippedCount: number;
+    failedCount: number;
+  }> {
+    this.assertAdmin(actor);
+    assertValidObjectId(data.productId, "productId");
+
+    const product = await this.getProductOrThrow(data.productId);
+    if (product.status !== "active") {
+      throw createServiceError(
+        "Only active products can be assigned to stores",
+        400
+      );
+    }
+
+    // Fetch all active stores (paginate in chunks of 100 so no store is missed).
+    const activeStores: Array<{ _id: string }> = [];
+    let page = 1;
+    while (true) {
+      const result = await this.storeRepository.findAll({
+        status: "active",
+        page,
+        limit: 100,
+      });
+      activeStores.push(...result.stores);
+      if (activeStores.length >= result.total || result.stores.length === 0) {
+        break;
+      }
+      page += 1;
+    }
+
+    let assignedCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+
+    for (const store of activeStores) {
+      try {
+        const exists = await this.storeProductRepository.existsByStoreAndProduct(
+          store._id,
+          data.productId
+        );
+        if (exists) {
+          skippedCount += 1;
+          continue;
+        }
+
+        await this.storeProductRepository.create({
+          ...data,
+          storeId: store._id,
+        });
+        assignedCount += 1;
+      } catch (error) {
+        if (isDuplicateKeyError(error)) {
+          skippedCount += 1;
+        } else {
+          failedCount += 1;
+        }
+      }
+    }
+
+    return {
+      totalActiveStores: activeStores.length,
+      assignedCount,
+      skippedCount,
+      failedCount,
+    };
   }
 
   async getStoreProduct(

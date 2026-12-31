@@ -9,6 +9,7 @@ import {
   updateProductSchema,
 } from "./product.validation.js";
 import {
+  assignProductToAllStoresSchema,
   createStoreProductSchema,
   customerCatalogueQuerySchema,
   storeProductQuerySchema,
@@ -201,6 +202,22 @@ export class ProductController {
   };
 
   // Store-product management endpoints
+  assignProductToAllStores = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const actor = getActor(res);
+      const data = assignProductToAllStoresSchema.parse(req.body);
+      const summary = await productService.assignProductToAllStores(actor, data);
+
+      res.status(200).json({
+        success: true,
+        message: `Product assigned to ${summary.assignedCount} branch${summary.assignedCount === 1 ? "" : "es"}${summary.skippedCount > 0 ? ` (${summary.skippedCount} already assigned)` : ""}`,
+        data: summary,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
   assignProductToStore = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const actor = getActor(res);

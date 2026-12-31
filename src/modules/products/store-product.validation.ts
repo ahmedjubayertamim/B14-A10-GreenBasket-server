@@ -79,6 +79,16 @@ export const createStoreProductSchema = z.strictObject({
   isFeatured: z.boolean().default(false),
 });
 
+export const assignProductToAllStoresSchema = z.strictObject({
+  productId: objectIdSchema,
+  sellingPrice: priceDecimalSchema("sellingPrice"),
+  costPrice: priceDecimalSchema("costPrice").optional(),
+  stockQuantity: quantityDecimalSchema("stockQuantity"),
+  lowStockThreshold: quantityDecimalSchema("lowStockThreshold").default("0"),
+  availability: z.enum(PRODUCT_AVAILABILITIES).default("available"),
+  isFeatured: z.boolean().default(false),
+});
+
 export const updateStoreProductSchema = z
   .strictObject({
     sellingPrice: priceDecimalSchema("sellingPrice").optional(),
@@ -152,6 +162,9 @@ export const customerCatalogueQuerySchema = z
 
 export type StoreProductParamDTO = z.infer<typeof storeProductParamSchema>;
 export type CreateStoreProductDTO = z.infer<typeof createStoreProductSchema>;
+export type AssignProductToAllStoresDTO = z.infer<
+  typeof assignProductToAllStoresSchema
+>;
 export type UpdateStoreProductDTO = z.infer<typeof updateStoreProductSchema>;
 export type StoreProductQueryDTO = z.infer<typeof storeProductQuerySchema>;
 export type CustomerCatalogueQueryDTO = z.infer<
