@@ -7,6 +7,7 @@ import {
   getMongoClient,
 } from "./config/database.js";
 import { createAuth } from "./config/auth.js";
+import { env } from "./config/env.js";
 import { createApp } from "./app.js";
 
 export interface ServerlessDependencies {
@@ -68,6 +69,12 @@ export const createServerlessHandler = (
     } catch (error) {
       console.error("Serverless initialization failed:", error);
       if (!res.headersSent) {
+        const requestOrigin = req.headers.origin;
+        if (requestOrigin && requestOrigin === env.CLIENT_URL) {
+          res.setHeader("Access-Control-Allow-Origin", env.CLIENT_URL);
+          res.setHeader("Access-Control-Allow-Credentials", "true");
+          res.setHeader("Vary", "Origin");
+        }
         res.statusCode = 503;
         res.setHeader("Content-Type", "application/json; charset=utf-8");
         res.end(

@@ -172,12 +172,18 @@ describe("Vercel serverless entrypoint", () => {
 
     const server = createServerForHandler(handler);
 
-    const failed = await request(server).get("/");
+    const failed = await request(server)
+      .get("/")
+      .set("Origin", "http://localhost:3000");
     expect(failed.status).toBe(503);
     expect(failed.body).toEqual({
       success: false,
       message: "Service temporarily unavailable",
     });
+    expect(failed.headers["access-control-allow-origin"]).toBe(
+      "http://localhost:3000"
+    );
+    expect(failed.headers["access-control-allow-credentials"]).toBe("true");
     expect(JSON.stringify(failed.body)).not.toContain(secretMessage);
 
     const recovered = await request(server).get("/");
