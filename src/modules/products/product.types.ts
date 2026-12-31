@@ -30,6 +30,7 @@ export interface Product {
   brand?: string;
   categoryId: string;
   unit: ProductUnit;
+  unitPrice?: string;
   images: ProductImage[];
   tags: string[];
   status: ProductStatus;
@@ -45,6 +46,7 @@ export interface CreateProductInput {
   brand?: string;
   categoryId: string;
   unit: ProductUnit;
+  unitPrice?: string;
   images?: ProductImage[];
   tags?: string[];
   status?: ProductStatus;
@@ -58,6 +60,7 @@ export interface UpdateProductInput {
   brand?: string;
   categoryId?: string;
   unit?: ProductUnit;
+  unitPrice?: string;
   images?: ProductImage[];
   tags?: string[];
   status?: ProductStatus;

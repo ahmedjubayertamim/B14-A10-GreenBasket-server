@@ -66,6 +66,17 @@ const productSkuSchema = z
     "SKU must contain only letters, numbers, hyphens, and underscores"
   );
 
+const DECIMAL_PRICE_REGEX = /^\d+(?:\.\d{1,2})?$/;
+
+const unitPriceSchema = z
+  .string()
+  .trim()
+  .regex(
+    DECIMAL_PRICE_REGEX,
+    "Unit price must be a non-negative decimal with at most 2 decimal places"
+  )
+  .transform((value) => Number.parseFloat(value).toFixed(2));
+
 const productTagSchema = z
   .string()
   .transform(normalizeSpaces)
@@ -137,6 +148,7 @@ export const createProductSchema = z.strictObject({
     .optional(),
   categoryId: objectIdSchema,
   unit: z.enum(PRODUCT_UNITS),
+  unitPrice: unitPriceSchema.optional(),
   images: z
     .array(productImageSchema)
     .max(10, "A product can have at most 10 images")
@@ -170,6 +182,7 @@ export const updateProductSchema = z
       .optional(),
     categoryId: objectIdSchema.optional(),
     unit: z.enum(PRODUCT_UNITS).optional(),
+    unitPrice: unitPriceSchema.optional(),
     images: z
       .array(productImageSchema)
       .max(10, "A product can have at most 10 images")
